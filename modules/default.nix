@@ -4,7 +4,7 @@
 #   laravel-rust-<name>-setup     oneshot: links the package into dataDir, runs migrations
 #   laravel-rust-<name>           the web server
 #   laravel-rust-<name>-queue-<n> queue workers
-#   laravel-rust-<name>-scheduler schedule:run, started every minute by a timer
+#   laravel-rust-<name>-scheduler schedule:work, which starts schedule:run every minute
 # The other units require the setup unit, so they do not start when migrations fail.
 {
   config,
@@ -327,9 +327,13 @@ let
         afterSetup name
         // {
           description = "Laravel Rust app ${name}: scheduler";
+          wantedBy = [ "multi-user.target" ];
           serviceConfig = {
-            Type = "oneshot";
-            ExecStart = "${exe app} schedule:run";
+            Type = "exec";
+            ExecStart = "${exe app} schedule:work";
+            Restart = "always";
+            RestartSec = 2;
+            TimeoutStopSec = stopTimeout;
           };
         }
       );
@@ -420,20 +424,6 @@ in
       ) cfg.apps;
 
       services = concatMapAttrs mkApp cfg.apps;
-
-      timers = concatMapAttrs (
-        name: app:
-        optionalAttrs app.scheduler.enable {
-          "${unitName name}-scheduler" = {
-            description = "Laravel Rust app ${name}: run the scheduler every minute";
-            wantedBy = [ "timers.target" ];
-            timerConfig = {
-              OnCalendar = "minutely";
-              AccuracySec = "1s";
-            };
-          };
-        }
-      ) cfg.apps;
     };
 
     environment.systemPackages = lib.mapAttrsToList mkHelper cfg.apps;
