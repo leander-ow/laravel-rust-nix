@@ -1,0 +1,62 @@
+# Contributing
+
+## Development shell
+
+`nix develop` provides the tools to work on the flake and the example app:
+`nixd`, `treefmt`, `statix`, `deadnix`, `cargo`, `rustc`, `rust-analyzer`,
+`clippy`, `rustfmt` and `nodejs`. It contains no editor, so it works with any
+setup.
+
+## Formatting
+
+`nix fmt` runs the formatters and linters nixpkgs uses, configured in
+`treefmt.nix`: `nixfmt`, `nixf-diagnose`, `yamlfmt`, `actionlint`, `zizmor`,
+`editorconfig-checker`, `keep-sorted` and `nixfmt` for Nix code in Markdown.
+It also runs `rustfmt` on the example app; the rest of `example/` is the
+vendored Laravel skeleton with its own tooling. `nix flake check` fails on
+anything `nix fmt` would change, and on findings from `statix` and `deadnix`.
+It runs in CI on every pull request.
+
+## Workflow
+
+`main` is protected: changes go through a pull request that is merged with
+rebase, and the `unstable` and `stable` CI jobs must pass.
+
+## Personal editor setup
+
+Editor extensions are personal and do not belong in this flake: its inputs end
+up in the lock file of everyone who uses the module. Keep them in an untracked
+flake that extends the project shell instead:
+
+```nix
+# .dev/flake.nix
+{
+  # Absolute path to your checkout; relative paths resolve inside the store.
+  inputs.project.url = "path:/home/you/src/laravel-rust-nix";
+  inputs.nixpkgs.follows = "project/nixpkgs";
+
+  outputs =
+    { project, nixpkgs, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in
+    {
+      devShells.${system}.default = pkgs.mkShell {
+        inputsFrom = [ project.devShells.${system}.default ];
+        packages = [
+          (pkgs.vscode-with-extensions.override {
+            vscode = pkgs.vscodium;
+            vscodeExtensions = with pkgs.vscode-extensions; [ jnoortheen.nix-ide ];
+          })
+        ];
+      };
+    };
+}
+```
+
+Add `.dev/` and `.envrc` to `.git/info/exclude`, then enter the shell with
+`nix develop path:./.dev` or, with direnv, `use flake path:./.dev` in `.envrc`.
+The `path:` prefix is required: without it Nix only sees files tracked by git.
+After changing the project flake, update the pin with
+`nix flake update project --flake path:./.dev`.

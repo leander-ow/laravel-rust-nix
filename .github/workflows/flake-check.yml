@@ -1,0 +1,89 @@
+name: flake check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Weekly run against the channel heads, to catch nixpkgs breakage early.
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # cache-nix-action deletes this job's outdated caches.
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  flake-check:
+    # The job names are the required status checks on main.
+    name: ${{ matrix.channel }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Locked in flake.lock, so pull requests fail only for their own changes.
+          # The scheduled run uses the channel head instead.
+          - channel: unstable
+            branch: nixos-unstable
+            locked: true
+          - channel: stable
+            branch: nixos-26.11
+            locked: false
+    env:
+      USE_LOCK: ${{ matrix.locked && github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The NixOS VM tests need hardware virtualisation.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          extra_nix_config: system-features = nixos-test benchmark big-parallel kvm
+      # Pins the nixpkgs revision for this run; it is part of the cache key.
+      - name: Resolve nixpkgs
+        id: nixpkgs
+        env:
+          BRANCH: ${{ matrix.branch }}
+        run: |
+          if [ "$USE_LOCK" = true ]; then
+            echo "rev=$(jq -r .nodes.nixpkgs.locked.rev flake.lock)" >> "$GITHUB_OUTPUT"
+            echo "override=" >> "$GITHUB_OUTPUT"
+          else
+            rev=$(git ls-remote https://github.com/NixOS/nixpkgs "refs/heads/$BRANCH" | cut -f1)
+            echo "rev=$rev" >> "$GITHUB_OUTPUT"
+            echo "override=$rev" >> "$GITHUB_OUTPUT"
+          fi
+      # Saves the Nix store as one archive in the GitHub Actions cache. Only the
+      # example app survives garbage collection before saving (it has a GC root
+      # below); everything else comes from cache.nixos.org quickly.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: example-${{ matrix.channel }}-${{ steps.nixpkgs.outputs.rev }}-${{ hashFiles('lib/**', 'example/**') }}
+          restore-prefixes-first-match: example-${{ matrix.channel }}-
+          gc-max-store-size-linux: 512M
+          purge: true
+          purge-prefixes: example-${{ matrix.channel }}-
+          purge-last-accessed: P3D
+          purge-primary-key: never
+      - name: Build the example app and run nix flake check
+        env:
+          OVERRIDE_REV: ${{ steps.nixpkgs.outputs.override }}
+        run: |
+          args=()
+          if [ -n "$OVERRIDE_REV" ]; then
+            args=(--override-input nixpkgs "github:NixOS/nixpkgs/$OVERRIDE_REV" --no-write-lock-file)
+          fi
+          nix build --print-build-logs --out-link result-example ".#checks.x86_64-linux.example" "${args[@]}"
+          nix flake check --print-build-logs "${args[@]}"

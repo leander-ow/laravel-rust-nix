@@ -1,0 +1,21 @@
+# Nix build outputs
+result
+result-*
+
+# Local VM test runs (nixos-test interactive driver)
+*.qcow2
+.nixos-test-history
+
+# direnv / nix-direnv
+.direnv/
+.envrc.local
+
+# Editors and OS
+.idea/
+.vscode/
+.zed/
+*.swp
+*~
+.DS_Store
+
+# The example app ignores its own build artifacts in example/.gitignore

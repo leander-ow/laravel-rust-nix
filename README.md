@@ -1,0 +1,186 @@
+# laravel-rust-nix
+
+Build [Laravel Rust](https://laravel.com/rust/docs) apps with Nix and run them
+on NixOS. The NixOS module runs every process the
+[deployment docs](https://laravel.com/rust/docs/deployment) list: the web
+server, migrations before each deploy, queue workers and the scheduler.
+
+Laravel Rust is in public beta, and so is this project. It is tested on
+nixos-unstable and NixOS 26.11.
+
+## Quick start
+
+### 1. Package the app
+
+In the repository of your app, add the flake template:
+
+```sh
+nix flake init -t github:leander-ow/laravel-rust-nix
+```
+
+It adds a `flake.nix` that reads name and version from `Cargo.toml` and
+provides the app as `packages.default`, a dev shell and a NixOS module. Then:
+
+1. Laravel Rust skeletons ship no `Cargo.lock`. Create one with
+   `cargo generate-lockfile`.
+2. `git add flake.nix Cargo.lock`, because flakes only see tracked files.
+3. Run `nix build`. It fails once with the hash of the npm dependencies. Put
+   that hash in `npmDepsHash` in `flake.nix` and build again.
+
+### 2. Run it on a server
+
+Add the app's flake as an input of your server's flake, then:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.shop.nixosModules.default ];
+  services.laravel-rust.apps.shop = {
+    url = "https://shop.example.com";
+    environmentFile = "/run/secrets/shop.env";
+    database.createLocally = true;
+    nginx.enable = true;
+  };
+}
+```
+
+The app name, here `shop`, is the package name from `Cargo.toml`. The
+environment file holds the secrets and must exist before the app starts:
+
+```sh
+echo "APP_KEY=base64:$(head -c 32 /dev/urandom | base64)" > /run/secrets/shop.env
+```
+
+Use [sops-nix](https://github.com/Mic92/sops-nix) or
+[agenix](https://github.com/ryantm/agenix) to manage it declaratively.
+
+After `nixos-rebuild switch`, the app runs as the user `laravel-shop` with a
+local PostgreSQL database, and nginx serves it on `shop.example.com`. For
+HTTPS, enable ACME on the virtual host:
+
+```nix
+{
+  services.nginx.virtualHosts."shop.example.com" = {
+    enableACME = true;
+    forceSSL = true;
+  };
+  security.acme = {
+    acceptTerms = true;
+    defaults.email = "admin@example.com";
+  };
+}
+```
+
+## How it works
+
+Each app `<name>` gets these systemd units:
+
+| Unit                            | Purpose                                                           |
+| ------------------------------- | ----------------------------------------------------------------- |
+| `laravel-rust-<name>-setup`     | Links the package into the data directory and runs `migrate`.     |
+| `laravel-rust-<name>`           | The web server. Restarts on crash, drains requests on stop.       |
+| `laravel-rust-<name>-queue-<n>` | Queue workers, one unit each.                                     |
+| `laravel-rust-<name>-scheduler` | `schedule:run`, started every minute by a timer of the same name. |
+
+The web server and the workers start only after the migrations succeeded. If
+the migrations fail, the app stays down.
+
+The app runs in its data directory, `/var/lib/laravel-rust/<name>` by default.
+`storage/` lives there and survives deploys; `public/` and `resources/` are
+links into the package. The data directory is the only place the app can write
+to: the units run with systemd hardening, and each app has its own user.
+
+Logs go to the journal: `journalctl -u laravel-rust-shop`.
+
+### Deploys and rollbacks
+
+`nixos-rebuild switch` with a new app version runs the migrations again and
+restarts the web server and the workers. Apps whose package did not change
+keep running.
+
+Rolling back to an older generation starts the old binary without extra
+steps. Migrations are not reverted: the old binary runs against the newer
+schema. Laravel Rust ignores migrations it does not know, so this works as
+long as your migrations stay backwards compatible. Otherwise, revert them by
+hand before rolling back.
+
+### Running app commands
+
+The module installs a helper per app that runs a command as the app user with
+the app's environment and secrets:
+
+```sh
+sudo laravel-rust-shop migrate:status
+```
+
+### Several apps
+
+Apps under `services.laravel-rust.apps` are independent of each other. Give
+each one its own `port`; the module checks that no two apps listen on the same
+address.
+
+## Options
+
+All options live under `services.laravel-rust.apps.<name>`.
+
+| Option                   | Default                          | Description                                                                                                                                 |
+| ------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package`                | required                         | The app package, built with `lib.buildLaravelRustApp`. The template's NixOS module sets it.                                                 |
+| `url`                    | required                         | Public URL (`APP_URL`). In production, Laravel only answers requests for this host and its subdomains.                                      |
+| `user`                   | `"laravel-<name>"`               | System user the app runs as, created by the module.                                                                                         |
+| `group`                  | same as `user`                   | Group the app runs as, created by the module.                                                                                               |
+| `dataDir`                | `"/var/lib/laravel-rust/<name>"` | Working directory (`APP_BASE_PATH`) with the persistent `storage/`.                                                                         |
+| `host`                   | `"127.0.0.1"`                    | Listen address (`SERVER_HOST`).                                                                                                             |
+| `port`                   | `8000`                           | Listen port (`SERVER_PORT`).                                                                                                                |
+| `environment`            | `{ }`                            | Environment variables for all processes. They end up in the Nix store, so keep secrets out.                                                 |
+| `environmentFile`        | `null`                           | File with secrets such as `APP_KEY`, one `NAME=value` per line, read at runtime. Pass it as a string to keep the file out of the Nix store. |
+| `queue.workers`          | `1`                              | Number of `queue:work` processes. `0` runs none.                                                                                            |
+| `queue.extraArgs`        | `[ ]`                            | Extra arguments for `queue:work`, e.g. `[ "--queue" "high,default" ]`.                                                                      |
+| `scheduler.enable`       | `true`                           | Whether to run `schedule:run` every minute.                                                                                                 |
+| `database.createLocally` | `false`                          | Create a local PostgreSQL database and user named after `user`. The app connects over the Unix socket without a password.                   |
+| `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app.                                                                                          |
+| `nginx.hostName`         | host part of `url`               | Name of the virtual host. Further settings go in `services.nginx.virtualHosts.<hostName>`.                                                  |
+
+The module sets `APP_ENV=production`, `APP_DEBUG=false` and
+`LOG_CHANNEL=stderr`. Values in `environment` take precedence.
+
+## Build function
+
+Without the template, call the build function directly:
+
+```nix
+laravel-rust-nix.lib.buildLaravelRustApp pkgs {
+  pname = "shop";
+  version = "0.1.0";
+  src = ./.;
+  npmDepsHash = "sha256-…";
+}
+```
+
+| Argument      | Description                                                         |
+| ------------- | ------------------------------------------------------------------- |
+| `pname`       | Package name.                                                       |
+| `version`     | Package version.                                                    |
+| `src`         | App source with `Cargo.toml`, `Cargo.lock` and `package-lock.json`. |
+| `npmDepsHash` | Hash of the npm dependencies.                                       |
+| `cargoLock`   | Defaults to `{ lockFile = src + "/Cargo.lock"; }`.                  |
+| `binaryName`  | Name of the binary if it differs from `pname`.                      |
+
+Other arguments are passed on to `rustPlatform.buildRustPackage`. The build
+runs `npm run build` for the frontend and needs no network or database access.
+The app's tests are not run, because they need a database.
+
+The package contains the binary in `bin/` and `public/` and `resources/` in
+`share/<pname>/`.
+
+## Not covered
+
+- Self-hosting Laravel Reverb.
+- Several servers sharing one database.
+- Zero-downtime deploys: a deploy restarts the app.
+- Reverting migrations on a NixOS rollback.
+- MySQL and SQLite are not tested; PostgreSQL is.
+
+## License
+
+[MIT](LICENSE)
