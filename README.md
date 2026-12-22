@@ -136,6 +136,7 @@ All options live under `services.laravel-rust.apps.<name>`.
 | `environmentFile`        | `null`                           | File with secrets such as `APP_KEY`, one `NAME=value` per line, read at runtime. Pass it as a string to keep the file out of the Nix store. |
 | `queue.workers`          | `1`                              | Number of `queue:work` processes. `0` runs none.                                                                                            |
 | `queue.extraArgs`        | `[ ]`                            | Extra arguments for `queue:work`, e.g. `[ "--queue" "high,default" ]`.                                                                      |
+| `queue.stopTimeout`      | `90`                             | Seconds a worker may take to stop on a deploy while running jobs finish. Keep it above the longest job timeout (60 s by default).           |
 | `scheduler.enable`       | `true`                           | Whether to run `schedule:run` every minute.                                                                                                 |
 | `database.createLocally` | `false`                          | Create a local PostgreSQL database and user named after `user`. The app connects over the Unix socket without a password.                   |
 | `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app.                                                                                          |

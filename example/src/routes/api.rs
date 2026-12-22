@@ -1,11 +1,14 @@
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::http::handlers::marker_jobs;
+use crate::http::handlers::{marker_jobs, slow_marker_jobs};
 
 pub fn routes(route: &mut Router) {
     route.get("/version", async || Json(json!({ "laravel": laravel::VERSION })));
 
     // Queues a job that writes storage/app/markers/job; the NixOS VM test uses it.
     route.post("/markers/job", marker_jobs::store);
+
+    // Queues a job that runs for 45 s; the NixOS VM test deploys while it runs.
+    route.post("/markers/slow-job", slow_marker_jobs::store);
 }

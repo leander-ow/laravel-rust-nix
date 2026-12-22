@@ -121,6 +121,11 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
         "laravel-rust-example-scheduler.service",
     ]
     before = {unit: main_pid(unit) for unit in processes}
+    # A worker that stops lets its running job finish, which here takes 45 s.
+    machine.succeed("curl -fsS -X POST http://localhost:8000/api/markers/slow-job")
+    machine.wait_until_succeeds(
+        f"test -f {EXAMPLE_STORAGE}/app/markers/slow-job-started", timeout=30
+    )
     setup_before = started_at("laravel-rust-example-setup.service")
     second_before = main_pid("laravel-rust-second.service")
 
@@ -131,6 +136,7 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
     assert setup_after != setup_before, "migrations did not run again"
     for unit, pid in before.items():
         assert main_pid(unit) != pid, f"{unit} was not restarted"
+    machine.succeed(f"test -f {EXAMPLE_STORAGE}/app/markers/slow-job")
     second_after = main_pid("laravel-rust-second.service")
     assert second_after == second_before, "the other app was restarted"
     machine.succeed(f"grep -q upload {EXAMPLE_STORAGE}/app/upload.txt")
