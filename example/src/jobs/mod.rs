@@ -16,6 +16,22 @@ impl WriteMarker {
     }
 }
 
+/// Runs for longer than systemd's default stop timeout, so the VM test can check that a deploy
+/// lets running jobs finish. Writes `slow-job-started` first and `slow-job` when done.
+#[derive(Queueable)]
+pub struct WriteSlowMarker {
+    pub seconds: u64,
+}
+
+#[job(name = "markers.write-slow")]
+impl WriteSlowMarker {
+    async fn handle(self) -> laravel::Result<()> {
+        write_marker("slow-job-started").await?;
+        tokio::time::sleep(std::time::Duration::from_secs(self.seconds)).await;
+        write_marker("slow-job").await
+    }
+}
+
 /// Writes `storage/app/markers/<name>` with the current time.
 pub async fn write_marker(name: &str) -> laravel::Result<()> {
     let dir = laravel::config().app.storage_path("app/markers");

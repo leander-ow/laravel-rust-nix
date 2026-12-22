@@ -129,6 +129,16 @@ let
             ];
             description = "Extra arguments for `queue:work`.";
           };
+
+          stopTimeout = mkOption {
+            type = types.ints.positive;
+            default = 90;
+            description = ''
+              Seconds a worker may take to stop, for example on a deploy. A stopping worker lets
+              running jobs finish, and Laravel lets a job run for 60 s by default, so keep this
+              above the longest job timeout. Jobs still running after it are killed.
+            '';
+          };
         };
 
         scheduler.enable = mkOption {
@@ -315,7 +325,7 @@ let
                 );
                 Restart = "always";
                 RestartSec = 2;
-                TimeoutStopSec = stopTimeout;
+                TimeoutStopSec = app.queue.stopTimeout;
               };
             }
           )
