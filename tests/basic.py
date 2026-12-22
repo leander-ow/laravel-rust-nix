@@ -1,0 +1,163 @@
+def wait_for_app(app, port, workers=1):
+    machine.wait_for_unit(f"laravel-rust-{app}-setup.service")
+    machine.wait_for_unit(f"laravel-rust-{app}.service")
+    for n in range(1, workers + 1):
+        machine.wait_for_unit(f"laravel-rust-{app}-queue-{n}.service")
+    machine.wait_for_open_port(port)
+
+def mtime(path):
+    return int(machine.succeed(f"stat -c %Y {path}"))
+
+def main_pid(unit):
+    return machine.succeed(f"systemctl show -P MainPID {unit}").strip()
+
+def started_at(unit):
+    return machine.succeed(f"systemctl show -P ExecMainStartTimestampMonotonic {unit}").strip()
+
+def switch(generation):
+    machine.succeed(f"{generation}/bin/switch-to-configuration test")
+    wait_for_app("example", 8000, workers=2)
+    machine.wait_for_unit("laravel-rust-example-scheduler.service")
+    machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8000/up")
+
+def environ(pid):
+    return machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/environ")
+
+machine.wait_for_unit("multi-user.target")
+wait_for_app("example", 8000, workers=2)
+wait_for_app("second", 8001)
+
+with subtest("the package contains the binary, the frontend build and the views"):
+    machine.succeed(f"test -x {EXAMPLE_EXE}")
+    machine.succeed(f"test -f {EXAMPLE_SHARE}/public/build/manifest.json")
+    machine.succeed(f"test -f {EXAMPLE_SHARE}/resources/views/app.html")
+
+with subtest("the web server answers on /up and /"):
+    machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8000/up")
+    machine.succeed("curl -fsS -o /dev/null http://localhost:8000/")
+
+with subtest("nginx proxies to the app"):
+    machine.wait_for_unit("nginx.service")
+    machine.succeed("curl -fsS -o /dev/null http://localhost/up")
+
+with subtest("migrations ran and the tables exist"):
+    for db in ["laravel-example", "laravel-second"]:
+        tables = machine.succeed(f"sudo -u postgres psql -d {db} -tAc '\\dt'")
+        for table in ["users", "sessions", "cache", "jobs"]:
+            assert table in tables, f"{table} missing in {db}: {tables}"
+
+with subtest("a job dispatched over HTTP is processed by the queue worker"):
+    machine.succeed("curl -fsS -X POST http://localhost:8000/api/markers/job")
+    machine.wait_until_succeeds(f"test -f {EXAMPLE_STORAGE}/app/markers/job", timeout=30)
+
+with subtest("scheduled tasks run every minute, even while one is still running"):
+    marker = f"{EXAMPLE_STORAGE}/app/markers/schedule"
+    machine.wait_until_succeeds(f"test -f {marker}", timeout=120)
+    # The slow task runs for 90 s, so one of these minutes starts while it still runs.
+    for _ in range(2):
+        before = mtime(marker)
+        machine.wait_until_succeeds(f'[ "$(stat -c %Y {marker})" -gt {before} ]', timeout=70)
+
+with subtest("no secret from the environment files is in the Nix store"):
+    # Control: the same search finds a value that the unit files do contain.
+    assert machine.succeed(
+        "nix-store -qR /run/current-system | xargs grep -rlsF -- 'SERVER_PORT=8001' || true"
+    ), "the store search finds nothing at all"
+    for app in ["example", "second"]:
+        for var in ["APP_KEY", "CANARY_SECRET"]:
+            value = machine.succeed(f"sed -n 's/^{var}=//p' /run/secrets/{app}.env").strip()
+            assert value, f"{var} missing in /run/secrets/{app}.env"
+            hits = machine.succeed(
+                f"nix-store -qR /run/current-system | xargs grep -rlsF -- '{value}' || true"
+            )
+            assert hits == "", f"{var} of {app} found in the store: {hits}"
+
+with subtest("two apps run side by side"):
+    machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8001/up")
+    machine.succeed("id laravel-example && id laravel-second")
+    assert "laravel-second" in machine.succeed(f"stat -c %U {SECOND_STORAGE}")
+
+with subtest("the web server listens on 127.0.0.1 only by default"):
+    local = machine.succeed("ss -Htln 'sport = :8000' | awk '{print $4}'").split()
+    assert local == ["127.0.0.1:8000"], local
+
+with subtest("environment sets variables for every process"):
+    for unit in ["laravel-rust-example.service", "laravel-rust-example-queue-2.service"]:
+        env = environ(main_pid(unit))
+        for line in [
+            "DEMO_STRING=from nix",
+            "DEMO_INT=3",
+            "DEMO_BOOL=true",
+            "APP_ENV=production",
+        ]:
+            assert line in env, f"{line} missing for {unit}"
+
+with subtest("the scheduler can be turned off"):
+    machine.fail("systemctl cat laravel-rust-second-scheduler.service")
+    machine.succeed("systemctl is-active laravel-rust-example-scheduler.service")
+
+with subtest("the app runs as its own user and can only write to its data directory"):
+    pid = main_pid("laravel-rust-example.service")
+    assert machine.succeed(f"ps -o user= -p {pid}").strip() == "laravel-example"
+    machine.succeed(f"nsenter -t {pid} -m -- touch {EXAMPLE_STORAGE}/write-test")
+    machine.fail(f"nsenter -t {pid} -m -- touch /var/lib/escape")
+    machine.fail(f"nsenter -t {pid} -m -- touch /etc/escape")
+
+with subtest("a crashed web server is restarted"):
+    pid = main_pid("laravel-rust-example.service")
+    machine.succeed(f"kill -9 {pid}")
+    machine.wait_until_succeeds(
+        f"[ \"$(systemctl show -P MainPID laravel-rust-example.service)\" != {pid} ]"
+        " && curl -fsS -o /dev/null http://127.0.0.1:8000/up",
+        timeout=30,
+    )
+
+with subtest("deploying a new version keeps storage/ and restarts every process"):
+    machine.succeed(f"echo upload > {EXAMPLE_STORAGE}/app/upload.txt")
+    processes = [
+        "laravel-rust-example.service",
+        "laravel-rust-example-queue-1.service",
+        "laravel-rust-example-queue-2.service",
+        "laravel-rust-example-scheduler.service",
+    ]
+    before = {unit: main_pid(unit) for unit in processes}
+    setup_before = started_at("laravel-rust-example-setup.service")
+    second_before = main_pid("laravel-rust-second.service")
+
+    switch("/run/booted-system/specialisation/v2")
+
+    assert EXAMPLE_V2 in machine.succeed(f"readlink {EXAMPLE_DATA}/public")
+    setup_after = started_at("laravel-rust-example-setup.service")
+    assert setup_after != setup_before, "migrations did not run again"
+    for unit, pid in before.items():
+        assert main_pid(unit) != pid, f"{unit} was not restarted"
+    second_after = main_pid("laravel-rust-second.service")
+    assert second_after == second_before, "the other app was restarted"
+    machine.succeed(f"grep -q upload {EXAMPLE_STORAGE}/app/upload.txt")
+    machine.succeed(f"rm {EXAMPLE_STORAGE}/app/markers/job")
+    machine.succeed("curl -fsS -X POST http://localhost:8000/api/markers/job")
+    machine.wait_until_succeeds(f"test -f {EXAMPLE_STORAGE}/app/markers/job", timeout=30)
+
+with subtest("rolling back to the previous generation works with no extra steps"):
+    switch("/run/booted-system")
+    assert EXAMPLE in machine.succeed(f"readlink {EXAMPLE_DATA}/public")
+    machine.succeed(f"grep -q upload {EXAMPLE_STORAGE}/app/upload.txt")
+
+with subtest("failed migrations keep the web server and workers down"):
+    # switch-to-configuration exits non-zero because the setup unit fails.
+    machine.execute(
+        "/run/booted-system/specialisation/broken-db/bin/switch-to-configuration test"
+    )
+    machine.wait_until_succeeds(
+        "systemctl is-failed laravel-rust-example-setup.service", timeout=30
+    )
+    machine.fail("systemctl is-active laravel-rust-example.service")
+    machine.fail("systemctl is-active laravel-rust-example-queue-1.service")
+    machine.fail("curl -fsS -o /dev/null http://127.0.0.1:8000/up")
+    machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8001/up")
+    switch("/run/booted-system")
+
+with subtest("the helper runs app commands as the app user"):
+    # migrate:status only connects because peer authentication accepts the app user.
+    status = machine.succeed("laravel-rust-example migrate:status")
+    assert "create_jobs_table" in status, status

@@ -75,12 +75,12 @@ HTTPS, enable ACME on the virtual host:
 
 Each app `<name>` gets these systemd units:
 
-| Unit                            | Purpose                                                           |
-| ------------------------------- | ----------------------------------------------------------------- |
-| `laravel-rust-<name>-setup`     | Links the package into the data directory and runs `migrate`.     |
-| `laravel-rust-<name>`           | The web server. Restarts on crash, drains requests on stop.       |
-| `laravel-rust-<name>-queue-<n>` | Queue workers, one unit each.                                     |
-| `laravel-rust-<name>-scheduler` | `schedule:run`, started every minute by a timer of the same name. |
+| Unit                            | Purpose                                                       |
+| ------------------------------- | ------------------------------------------------------------- |
+| `laravel-rust-<name>-setup`     | Links the package into the data directory and runs `migrate`. |
+| `laravel-rust-<name>`           | The web server. Restarts on crash, drains requests on stop.   |
+| `laravel-rust-<name>-queue-<n>` | Queue workers, one unit each.                                 |
+| `laravel-rust-<name>-scheduler` | `schedule:work`: starts `schedule:run` every minute.          |
 
 The web server and the workers start only after the migrations succeeded. If
 the migrations fail, the app stays down.
