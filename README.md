@@ -71,6 +71,17 @@ HTTPS, enable ACME on the virtual host:
 }
 ```
 
+Behind nginx, the app must trust the proxy. Otherwise Laravel ignores the
+`X-Forwarded-*` headers nginx sends: every request seems to come from
+127.0.0.1, so IP-based rate limits apply to all visitors together, and
+generated URLs start with `http://` even with HTTPS. In `src/app.rs`:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_proxies(["127.0.0.1"]);
+})
+```
+
 ## How it works
 
 Each app `<name>` gets these systemd units:
@@ -139,7 +150,7 @@ All options live under `services.laravel-rust.apps.<name>`.
 | `queue.stopTimeout`      | `90`                             | Seconds a worker may take to stop on a deploy while running jobs finish. Keep it above the longest job timeout (60 s by default).           |
 | `scheduler.enable`       | `true`                           | Whether to run `schedule:run` every minute.                                                                                                 |
 | `database.createLocally` | `false`                          | Create a local PostgreSQL database and user named after `user`. The app connects over the Unix socket without a password.                   |
-| `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app.                                                                                          |
+| `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app. The app must trust it, see [Quick start](#2-run-it-on-a-server).                         |
 | `nginx.hostName`         | host part of `url`               | Name of the virtual host. Further settings go in `services.nginx.virtualHosts.<hostName>`.                                                  |
 
 The module sets `APP_ENV=production`, `APP_DEBUG=false` and
