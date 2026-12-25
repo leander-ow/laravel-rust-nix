@@ -27,6 +27,9 @@
   },
   # Name of the binary, i.e. [package].name in Cargo.toml.
   binaryName ? pname,
+  # Any other argument of rustPlatform.buildRustPackage. These are combined with the
+  # built-in values: nativeBuildInputs and buildInputs are appended, preBuild,
+  # postBuild and postInstall run after the built-in steps, meta and passthru are merged.
   ...
 }@args:
 
@@ -38,6 +41,13 @@ let
     "npmDepsHash"
     "cargoLock"
     "binaryName"
+    "nativeBuildInputs"
+    "buildInputs"
+    "preBuild"
+    "postBuild"
+    "postInstall"
+    "meta"
+    "passthru"
   ];
 
   # laravel-rust pulls in aws-lc-sys (TLS), which nixpkgs makes link a system AWS-LC.
@@ -70,33 +80,41 @@ rustPlatform.buildRustPackage (
       nodejs
       npmHooks.npmConfigHook
       pkg-config
-    ];
+    ]
+    ++ args.nativeBuildInputs or [ ];
 
-    buildInputs = [ aws-lc ];
+    buildInputs = [ aws-lc ] ++ args.buildInputs or [ ];
 
     preBuild = ''
       export AWS_LC_SYS_SYSTEM_DIR=${awsLcJoined}
-    '';
+    ''
+    + args.preBuild or "";
 
     # The app's tests need a running PostgreSQL database.
     doCheck = false;
 
     postBuild = ''
       npm run build
-    '';
+    ''
+    + args.postBuild or "";
 
     postInstall = ''
       share=$out/share/${pname}
       mkdir -p $share
       cp -r public resources $share/
-    '';
+    ''
+    + args.postInstall or "";
 
     # Lets dev shells apply the same AWS-LC fix to local cargo builds.
-    passthru.awsLcSystemDir = awsLcJoined;
+    passthru = {
+      awsLcSystemDir = awsLcJoined;
+    }
+    // args.passthru or { };
 
     meta = {
       mainProgram = binaryName;
-    };
+    }
+    // args.meta or { };
   }
   // extraArgs
 )
