@@ -178,9 +178,13 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 | `cargoLock`   | Defaults to `{ lockFile = src + "/Cargo.lock"; }`.                  |
 | `binaryName`  | Name of the binary if it differs from `pname`.                      |
 
-Other arguments are passed on to `rustPlatform.buildRustPackage`. The build
-runs `npm run build` for the frontend and needs no network or database access.
-The app's tests are not run, because they need a database.
+Other arguments are passed on to `rustPlatform.buildRustPackage`. They add to
+the built-in values instead of replacing them: `nativeBuildInputs` and
+`buildInputs` are appended, `preBuild`, `postBuild` and `postInstall` run after
+the built-in steps, and `meta` and `passthru` are merged.
+
+The build runs `npm run build` for the frontend and needs no network or
+database access. The app's tests are not run, because they need a database.
 
 The package contains the binary in `bin/` and `public/` and `resources/` in
 `share/<pname>/`.
