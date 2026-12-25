@@ -132,8 +132,9 @@ sudo laravel-rust-shop migrate:status
 ### Several apps
 
 Apps under `services.laravel-rust.apps` are independent of each other. Give
-each one its own `port`; the module checks that no two apps listen on the same
-address.
+each one its own `port`. The module rejects two apps whose addresses overlap on
+the same port, such as `0.0.0.0` and `127.0.0.1`, or `localhost` and
+`127.0.0.1`. It does not check other services on the machine.
 
 ## Options
 
@@ -201,6 +202,9 @@ The package contains the binary in `bin/` and `public/` and `resources/` in
 - Zero-downtime deploys: a deploy restarts the app.
 - Reverting migrations on a NixOS rollback.
 - MySQL and SQLite are not tested; PostgreSQL is.
+- Inertia server-side rendering: the build runs `npm run build`, not
+  `npm run build:ssr`, and no unit runs the SSR server
+  ([#4](https://github.com/leander-ow/laravel-rust-nix/issues/4)).
 
 ## License
 
