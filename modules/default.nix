@@ -74,7 +74,10 @@ let
         host = mkOption {
           type = types.str;
           default = "127.0.0.1";
-          description = "Address the web server listens on (`SERVER_HOST`).";
+          description = ''
+            Address the web server listens on (`SERVER_HOST`). The module rejects two apps
+            whose addresses overlap on the same port, but does not check other services.
+          '';
         };
 
         port = mkOption {
@@ -411,18 +414,40 @@ in
   config = mkIf (cfg.apps != { }) {
     assertions =
       let
-        listeners = lib.mapAttrsToList (name: app: {
-          inherit name;
-          addr = "${app.host}:${toString app.port}";
-        }) cfg.apps;
-        dupes = lib.filter (l: lib.length (lib.filter (o: o.addr == l.addr) listeners) > 1) listeners;
+        # The addresses a host binds to: localhost resolves to both loopback addresses.
+        addresses =
+          host:
+          let
+            h = lib.removePrefix "[" (lib.removeSuffix "]" host);
+          in
+          if h == "localhost" then
+            [
+              "127.0.0.1"
+              "::1"
+            ]
+          else
+            [ h ];
+        isIPv6 = lib.hasInfix ":";
+        # "::" also takes IPv4 (dual-stack), "0.0.0.0" every IPv4 address.
+        overlap =
+          a: b:
+          a == b || a == "::" || b == "::" || (a == "0.0.0.0" && !isIPv6 b) || (b == "0.0.0.0" && !isIPv6 a);
+        clash =
+          a: b: a.port == b.port && lib.any (x: lib.any (overlap x) (addresses b.host)) (addresses a.host);
+        apps = lib.mapAttrsToList (name: app: app // { inherit name; }) cfg.apps;
+        clashes = lib.concatLists (
+          lib.imap0 (
+            i: a:
+            map (b: "${a.name} (${a.host}:${toString a.port}) and ${b.name} (${b.host}:${toString b.port})") (
+              lib.filter (clash a) (lib.drop (i + 1) apps)
+            )
+          ) apps
+        );
       in
       [
         {
-          assertion = dupes == [ ];
-          message = "services.laravel-rust.apps: apps ${
-            lib.concatMapStringsSep ", " (l: l.name) dupes
-          } listen on the same address; set a different `port` for each.";
+          assertion = clashes == [ ];
+          message = "services.laravel-rust.apps: ${lib.concatStringsSep ", " clashes} listen on overlapping addresses; set a different `port` for each.";
         }
       ]
       ++ lib.mapAttrsToList (name: app: {

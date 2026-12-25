@@ -132,8 +132,9 @@ sudo laravel-rust-shop migrate:status
 ### Several apps
 
 Apps under `services.laravel-rust.apps` are independent of each other. Give
-each one its own `port`; the module checks that no two apps listen on the same
-address.
+each one its own `port`. The module rejects two apps whose addresses overlap on
+the same port, such as `0.0.0.0` and `127.0.0.1`, or `localhost` and
+`127.0.0.1`. It does not check other services on the machine.
 
 ## Options
 
