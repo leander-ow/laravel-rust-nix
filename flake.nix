@@ -75,6 +75,8 @@
         template = import ./tests/template.nix { inherit self nixpkgs pkgs; };
 
         port-check = import ./tests/port-check.nix { inherit self nixpkgs pkgs; };
+        
+        build-args = import ./tests/build-args.nix { inherit self pkgs; };
 
         formatting = (treefmt pkgs).check self;
 
