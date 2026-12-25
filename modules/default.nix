@@ -280,8 +280,8 @@ let
         ]
         ++ optional app.database.createLocally "postgresql-setup.service";
         requires = optional app.database.createLocally "postgresql-setup.service";
-        # Retries forever: a database outage should not need a manual restart. The start
-        # job still fails at the first attempt, so a deploy does not block on it.
+        # Retries forever: a database outage should not need a manual restart. The first
+        # failed attempt fails the start job, so a deploy does not wait for the retries.
         startLimitIntervalSec = 0;
         # Runs again whenever the package changes, because ExecStart changes with it.
         serviceConfig = {
@@ -302,8 +302,9 @@ let
           ExecStart = "${exe app} migrate --force --no-interaction";
           # A failed setup fails the start jobs of the processes for good, so start them
           # here once the migrations succeed, e.g. when a database that was down at boot
-          # comes back. Pulling them in with Wants= or Upholds= instead makes each of their
-          # start jobs restart this unit at once, skipping RestartSec. "+" runs this as root.
+          # comes back. Not Wants= or Upholds=: their start jobs would restart this unit at
+          # once, skipping RestartSec. "+" runs this as root, because the app user may not
+          # start system units.
           ExecStartPost = "+${lib.getExe' config.systemd.package "systemctl"} start --no-block ${lib.escapeShellArgs processes}";
         };
       };
