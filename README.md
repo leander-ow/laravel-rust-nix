@@ -93,8 +93,13 @@ Each app `<name>` gets these systemd units:
 | `laravel-rust-<name>-queue-<n>` | Queue workers, one unit each.                                 |
 | `laravel-rust-<name>-scheduler` | `schedule:work`: starts `schedule:run` every minute.          |
 
-The web server and the workers start only after the migrations succeeded. If
-the migrations fail, the app stays down.
+The web server, the workers and the scheduler start only after the migrations
+succeeded. If the migrations fail, for example because the database is not
+reachable yet at boot, the app stays down and the setup unit tries again,
+first after 2 seconds and then at growing intervals of up to a minute. Once the
+migrations succeed, the app starts without manual steps. A deploy does not wait
+for these retries: `nixos-rebuild switch` reports the failed setup unit and
+returns.
 
 The app runs in its data directory, `/var/lib/laravel-rust/<name>` by default.
 `storage/` lives there and survives deploys; `public/` and `resources/` are
