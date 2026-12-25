@@ -154,9 +154,12 @@ with subtest("failed migrations keep the web server and workers down"):
     machine.execute(
         "/run/booted-system/specialisation/broken-db/bin/switch-to-configuration test"
     )
+    # The setup unit retries instead of staying failed.
     machine.wait_until_succeeds(
-        "systemctl is-failed laravel-rust-example-setup.service", timeout=30
+        '[ "$(systemctl show -P NRestarts laravel-rust-example-setup.service)" -ge 1 ]',
+        timeout=30,
     )
+    machine.fail("systemctl is-active laravel-rust-example-setup.service")
     machine.fail("systemctl is-active laravel-rust-example.service")
     machine.fail("systemctl is-active laravel-rust-example-queue-1.service")
     machine.fail("curl -fsS -o /dev/null http://127.0.0.1:8000/up")
@@ -167,3 +170,28 @@ with subtest("the helper runs app commands as the app user"):
     # migrate:status only connects because peer authentication accepts the app user.
     status = machine.succeed("laravel-rust-example migrate:status")
     assert "create_jobs_table" in status, status
+
+with subtest("the app starts on its own once a database that was down at boot comes back"):
+    # Refusing connections stands in for an external database that is not up yet.
+    allow = "sudo -u postgres psql -c 'ALTER DATABASE \"laravel-example\" ALLOW_CONNECTIONS {}'"
+    machine.succeed(allow.format("false"))
+    machine.shutdown()
+    machine.start()
+    machine.wait_for_unit("multi-user.target")
+    machine.wait_until_succeeds(
+        '[ "$(systemctl show -P NRestarts laravel-rust-example-setup.service)" -ge 1 ]',
+        timeout=60,
+    )
+    machine.fail("systemctl is-active laravel-rust-example.service")
+    machine.fail("systemctl is-active laravel-rust-example-scheduler.service")
+    # The other app has its own database and is not affected.
+    wait_for_app("second", 8001)
+    machine.succeed(allow.format("true"))
+    # The longest retry interval is a minute.
+    machine.wait_until_succeeds("curl -fsS -o /dev/null http://127.0.0.1:8000/up", timeout=90)
+    for unit in [
+        "laravel-rust-example-queue-1.service",
+        "laravel-rust-example-queue-2.service",
+        "laravel-rust-example-scheduler.service",
+    ]:
+        machine.wait_for_unit(unit)

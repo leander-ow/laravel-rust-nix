@@ -260,6 +260,12 @@ let
     let
       base = serviceBase app;
       unit = unitName name;
+      # The long-running processes, which all require the setup unit.
+      processes = [
+        "${unit}.service"
+      ]
+      ++ lib.genList (i: "${unit}-queue-${toString (i + 1)}.service") app.queue.workers
+      ++ optional app.scheduler.enable "${unit}-scheduler.service";
     in
     {
       "${unit}-setup" = lib.recursiveUpdate base {
@@ -271,10 +277,18 @@ let
         ]
         ++ optional app.database.createLocally "postgresql-setup.service";
         requires = optional app.database.createLocally "postgresql-setup.service";
+        # Retries forever: a database outage should not need a manual restart. The start
+        # job still fails at the first attempt, so a deploy does not block on it.
+        startLimitIntervalSec = 0;
         # Runs again whenever the package changes, because ExecStart changes with it.
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
+          Restart = "on-failure";
+          # 2 s, growing to 1 min between attempts.
+          RestartSec = 2;
+          RestartSteps = 5;
+          RestartMaxDelaySec = 60;
           ExecStartPre = pkgs.writeShellScript "${unit}-link" ''
             set -eu
             cd ${lib.escapeShellArg app.dataDir}
@@ -283,6 +297,11 @@ let
             mkdir -p storage/app storage/logs
           '';
           ExecStart = "${exe app} migrate --force --no-interaction";
+          # A failed setup fails the start jobs of the processes for good, so start them
+          # here once the migrations succeed, e.g. when a database that was down at boot
+          # comes back. Pulling them in with Wants= or Upholds= instead makes each of their
+          # start jobs restart this unit at once, skipping RestartSec. "+" runs this as root.
+          ExecStartPost = "+${lib.getExe' config.systemd.package "systemctl"} start --no-block ${lib.escapeShellArgs processes}";
         };
       };
 
