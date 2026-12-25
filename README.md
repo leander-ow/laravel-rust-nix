@@ -198,6 +198,9 @@ The package contains the binary in `bin/` and `public/` and `resources/` in
 - Zero-downtime deploys: a deploy restarts the app.
 - Reverting migrations on a NixOS rollback.
 - MySQL and SQLite are not tested; PostgreSQL is.
+- Inertia server-side rendering: the build runs `npm run build`, not
+  `npm run build:ssr`, and no unit runs the SSR server
+  ([#4](https://github.com/leander-ow/laravel-rust-nix/issues/4)).
 
 ## License
 
