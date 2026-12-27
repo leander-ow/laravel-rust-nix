@@ -102,8 +102,8 @@ for these retries: `nixos-rebuild switch` reports the failed setup unit and
 returns.
 
 The app runs in its data directory, `/var/lib/laravel-rust/<name>` by default.
-`storage/` lives there and survives deploys; `public/` and `resources/` are
-links into the package. The data directory is the only place the app can write
+`storage/` lives there and survives deploys; `public/`, `resources/` and, for
+a translated app, `lang/` are links into the package. The data directory is the only place the app can write
 to: the units run with systemd hardening, and each app has its own user.
 
 Logs go to the journal: `journalctl -u laravel-rust-shop`.
@@ -192,8 +192,8 @@ the built-in steps, and `meta` and `passthru` are merged.
 The build runs `npm run build` for the frontend and needs no network or
 database access. The app's tests are not run, because they need a database.
 
-The package contains the binary in `bin/` and `public/` and `resources/` in
-`share/<pname>/`.
+The package contains the binary in `bin/` and `public/`, `resources/` and, if
+the app has translations, `lang/` in `share/<pname>/`.
 
 ## Not covered
 

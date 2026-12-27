@@ -1,3 +1,5 @@
+import json
+
 def wait_for_app(app, port, workers=1):
     machine.wait_for_unit(f"laravel-rust-{app}-setup.service")
     machine.wait_for_unit(f"laravel-rust-{app}.service")
@@ -20,6 +22,9 @@ def switch(generation):
     machine.wait_for_unit("laravel-rust-example-scheduler.service")
     machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8000/up")
 
+def greeting():
+    return json.loads(machine.succeed("curl -fsS http://localhost:8000/api/greeting"))["greeting"]
+
 def environ(pid):
     return machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/environ")
 
@@ -31,6 +36,10 @@ with subtest("the package contains the binary, the frontend build and the views"
     machine.succeed(f"test -x {EXAMPLE_EXE}")
     machine.succeed(f"test -f {EXAMPLE_SHARE}/public/build/manifest.json")
     machine.succeed(f"test -f {EXAMPLE_SHARE}/resources/views/app.html")
+    machine.succeed(f"test -f {EXAMPLE_SHARE}/lang/de.json")
+
+with subtest("the app reads its translations from lang/"):
+    assert greeting() == "Hallo von Nix", greeting()
 
 with subtest("the web server answers on /up and /"):
     machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8000/up")
@@ -132,6 +141,7 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
     switch("/run/booted-system/specialisation/v2")
 
     assert EXAMPLE_V2 in machine.succeed(f"readlink {EXAMPLE_DATA}/public")
+    assert EXAMPLE_V2 in machine.succeed(f"readlink {EXAMPLE_DATA}/lang")
     setup_after = started_at("laravel-rust-example-setup.service")
     assert setup_after != setup_before, "migrations did not run again"
     for unit, pid in before.items():
@@ -148,6 +158,14 @@ with subtest("rolling back to the previous generation works with no extra steps"
     switch("/run/booted-system")
     assert EXAMPLE in machine.succeed(f"readlink {EXAMPLE_DATA}/public")
     machine.succeed(f"grep -q upload {EXAMPLE_STORAGE}/app/upload.txt")
+
+with subtest("a deploy without translations removes the lang/ link"):
+    switch("/run/booted-system/specialisation/no-lang")
+    assert EXAMPLE_NO_LANG in machine.succeed(f"readlink {EXAMPLE_DATA}/public")
+    machine.fail(f"test -e {EXAMPLE_DATA}/lang || test -L {EXAMPLE_DATA}/lang")
+    assert greeting() == "Hello from Nix", greeting()
+    switch("/run/booted-system")
+    assert greeting() == "Hallo von Nix", greeting()
 
 with subtest("failed migrations keep the web server and workers down"):
     # switch-to-configuration exits non-zero because the setup unit fails.
