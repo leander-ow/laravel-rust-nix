@@ -1,8 +1,10 @@
 name: flake check
 
 on:
+  # Pushes save the caches that pull requests restore. A pull request can only
+  # restore caches of its own, of its base branch and of main.
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
   # Weekly run against the channel heads, to catch nixpkgs breakage early.
   schedule:
@@ -68,7 +70,9 @@ jobs:
       # Saves the Nix store as one archive in the GitHub Actions cache. Only the
       # example app survives garbage collection before saving (it has a GC root
       # below); everything else comes from cache.nixos.org quickly.
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      # zizmor takes release/** pushes for publishing runs; this workflow publishes
+      # nothing, it only builds and tests.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # zizmor: ignore[cache-poisoning] v7.0.2
         with:
           primary-key: example-${{ matrix.channel }}-${{ steps.nixpkgs.outputs.rev }}-${{ hashFiles('lib/**', 'example/**') }}
           restore-prefixes-first-match: example-${{ matrix.channel }}-

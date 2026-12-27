@@ -4,7 +4,7 @@
 #   laravel-rust-<name>-setup     oneshot: links the package into dataDir, runs migrations
 #   laravel-rust-<name>           the web server
 #   laravel-rust-<name>-queue-<n> queue workers
-#   laravel-rust-<name>-scheduler schedule:run, started every minute by a timer
+#   laravel-rust-<name>-scheduler schedule:work, which starts schedule:run every minute
 # The other units require the setup unit, so they do not start when migrations fail.
 {
   config,
@@ -67,14 +67,17 @@ let
           description = ''
             Directory the app runs in (`APP_BASE_PATH`). It holds the writable `storage/`
             directory, which persists across deploys, and links to the package's
-            `public/` and `resources/`.
+            `public/`, `resources/` and, if the package has translations, `lang/`.
           '';
         };
 
         host = mkOption {
           type = types.str;
           default = "127.0.0.1";
-          description = "Address the web server listens on (`SERVER_HOST`).";
+          description = ''
+            Address the web server listens on (`SERVER_HOST`). The module rejects two apps
+            whose addresses overlap on the same port, but does not check other services.
+          '';
         };
 
         port = mkOption {
@@ -128,6 +131,16 @@ let
               "high,default"
             ];
             description = "Extra arguments for `queue:work`.";
+          };
+
+          stopTimeout = mkOption {
+            type = types.ints.positive;
+            default = 90;
+            description = ''
+              Seconds a worker may take to stop, for example on a deploy. A stopping worker lets
+              running jobs finish, and Laravel lets a job run for 60 s by default, so keep this
+              above the longest job timeout. Jobs still running after it are killed.
+            '';
           };
         };
 
@@ -250,6 +263,12 @@ let
     let
       base = serviceBase app;
       unit = unitName name;
+      # The long-running processes, which all require the setup unit.
+      processes = [
+        "${unit}.service"
+      ]
+      ++ lib.genList (i: "${unit}-queue-${toString (i + 1)}.service") app.queue.workers
+      ++ optional app.scheduler.enable "${unit}-scheduler.service";
     in
     {
       "${unit}-setup" = lib.recursiveUpdate base {
@@ -261,18 +280,40 @@ let
         ]
         ++ optional app.database.createLocally "postgresql-setup.service";
         requires = optional app.database.createLocally "postgresql-setup.service";
+        # Retries forever: a database outage should not need a manual restart. The first
+        # failed attempt fails the start job, so a deploy does not wait for the retries.
+        startLimitIntervalSec = 0;
         # Runs again whenever the package changes, because ExecStart changes with it.
         serviceConfig = {
           Type = "oneshot";
           RemainAfterExit = true;
+          Restart = "on-failure";
+          # 2 s, growing to 1 min between attempts.
+          RestartSec = 2;
+          RestartSteps = 5;
+          RestartMaxDelaySec = 60;
           ExecStartPre = pkgs.writeShellScript "${unit}-link" ''
             set -eu
             cd ${lib.escapeShellArg app.dataDir}
             ln -sfn ${appRoot app}/public public
             ln -sfn ${appRoot app}/resources resources
+            # The app reads its translations from lang/ and silently shows untranslated
+            # text without it. A link left from a package that had translations is
+            # removed; a directory the admin created is left alone.
+            if [ -d ${appRoot app}/lang ]; then
+              ln -sfn ${appRoot app}/lang lang
+            elif [ -L lang ]; then
+              rm lang
+            fi
             mkdir -p storage/app storage/logs
           '';
           ExecStart = "${exe app} migrate --force --no-interaction";
+          # A failed setup fails the start jobs of the processes for good, so start them
+          # here once the migrations succeed, e.g. when a database that was down at boot
+          # comes back. Not Wants= or Upholds=: their start jobs would restart this unit at
+          # once, skipping RestartSec. "+" runs this as root, because the app user may not
+          # start system units.
+          ExecStartPost = "+${lib.getExe' config.systemd.package "systemctl"} start --no-block ${lib.escapeShellArgs processes}";
         };
       };
 
@@ -315,7 +356,7 @@ let
                 );
                 Restart = "always";
                 RestartSec = 2;
-                TimeoutStopSec = stopTimeout;
+                TimeoutStopSec = app.queue.stopTimeout;
               };
             }
           )
@@ -327,9 +368,13 @@ let
         afterSetup name
         // {
           description = "Laravel Rust app ${name}: scheduler";
+          wantedBy = [ "multi-user.target" ];
           serviceConfig = {
-            Type = "oneshot";
-            ExecStart = "${exe app} schedule:run";
+            Type = "exec";
+            ExecStart = "${exe app} schedule:work";
+            Restart = "always";
+            RestartSec = 2;
+            TimeoutStopSec = stopTimeout;
           };
         }
       );
@@ -378,18 +423,40 @@ in
   config = mkIf (cfg.apps != { }) {
     assertions =
       let
-        listeners = lib.mapAttrsToList (name: app: {
-          inherit name;
-          addr = "${app.host}:${toString app.port}";
-        }) cfg.apps;
-        dupes = lib.filter (l: lib.length (lib.filter (o: o.addr == l.addr) listeners) > 1) listeners;
+        # The addresses a host binds to: localhost resolves to both loopback addresses.
+        addresses =
+          host:
+          let
+            h = lib.removePrefix "[" (lib.removeSuffix "]" host);
+          in
+          if h == "localhost" then
+            [
+              "127.0.0.1"
+              "::1"
+            ]
+          else
+            [ h ];
+        isIPv6 = lib.hasInfix ":";
+        # "::" also takes IPv4 (dual-stack), "0.0.0.0" every IPv4 address.
+        overlap =
+          a: b:
+          a == b || a == "::" || b == "::" || (a == "0.0.0.0" && !isIPv6 b) || (b == "0.0.0.0" && !isIPv6 a);
+        clash =
+          a: b: a.port == b.port && lib.any (x: lib.any (overlap x) (addresses b.host)) (addresses a.host);
+        apps = lib.mapAttrsToList (name: app: app // { inherit name; }) cfg.apps;
+        clashes = lib.concatLists (
+          lib.imap0 (
+            i: a:
+            map (b: "${a.name} (${a.host}:${toString a.port}) and ${b.name} (${b.host}:${toString b.port})") (
+              lib.filter (clash a) (lib.drop (i + 1) apps)
+            )
+          ) apps
+        );
       in
       [
         {
-          assertion = dupes == [ ];
-          message = "services.laravel-rust.apps: apps ${
-            lib.concatMapStringsSep ", " (l: l.name) dupes
-          } listen on the same address; set a different `port` for each.";
+          assertion = clashes == [ ];
+          message = "services.laravel-rust.apps: ${lib.concatStringsSep ", " clashes} listen on overlapping addresses; set a different `port` for each.";
         }
       ]
       ++ lib.mapAttrsToList (name: app: {
@@ -420,20 +487,6 @@ in
       ) cfg.apps;
 
       services = concatMapAttrs mkApp cfg.apps;
-
-      timers = concatMapAttrs (
-        name: app:
-        optionalAttrs app.scheduler.enable {
-          "${unitName name}-scheduler" = {
-            description = "Laravel Rust app ${name}: run the scheduler every minute";
-            wantedBy = [ "timers.target" ];
-            timerConfig = {
-              OnCalendar = "minutely";
-              AccuracySec = "1s";
-            };
-          };
-        }
-      ) cfg.apps;
     };
 
     environment.systemPackages = lib.mapAttrsToList mkHelper cfg.apps;

@@ -71,23 +71,39 @@ HTTPS, enable ACME on the virtual host:
 }
 ```
 
+Behind nginx, the app must trust the proxy. Otherwise Laravel ignores the
+`X-Forwarded-*` headers nginx sends: every request seems to come from
+127.0.0.1, so IP-based rate limits apply to all visitors together, and
+generated URLs start with `http://` even with HTTPS. In `src/app.rs`:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_proxies(["127.0.0.1"]);
+})
+```
+
 ## How it works
 
 Each app `<name>` gets these systemd units:
 
-| Unit                            | Purpose                                                           |
-| ------------------------------- | ----------------------------------------------------------------- |
-| `laravel-rust-<name>-setup`     | Links the package into the data directory and runs `migrate`.     |
-| `laravel-rust-<name>`           | The web server. Restarts on crash, drains requests on stop.       |
-| `laravel-rust-<name>-queue-<n>` | Queue workers, one unit each.                                     |
-| `laravel-rust-<name>-scheduler` | `schedule:run`, started every minute by a timer of the same name. |
+| Unit                            | Purpose                                                       |
+| ------------------------------- | ------------------------------------------------------------- |
+| `laravel-rust-<name>-setup`     | Links the package into the data directory and runs `migrate`. |
+| `laravel-rust-<name>`           | The web server. Restarts on crash, drains requests on stop.   |
+| `laravel-rust-<name>-queue-<n>` | Queue workers, one unit each.                                 |
+| `laravel-rust-<name>-scheduler` | `schedule:work`: starts `schedule:run` every minute.          |
 
-The web server and the workers start only after the migrations succeeded. If
-the migrations fail, the app stays down.
+The web server, the workers and the scheduler start only after the migrations
+succeeded. If the migrations fail, for example because the database is not
+reachable yet at boot, the app stays down and the setup unit tries again,
+first after 2 seconds and then at growing intervals of up to a minute. Once the
+migrations succeed, the app starts without manual steps. A deploy does not wait
+for these retries: `nixos-rebuild switch` reports the failed setup unit and
+returns.
 
 The app runs in its data directory, `/var/lib/laravel-rust/<name>` by default.
-`storage/` lives there and survives deploys; `public/` and `resources/` are
-links into the package. The data directory is the only place the app can write
+`storage/` lives there and survives deploys; `public/`, `resources/` and, for
+a translated app, `lang/` are links into the package. The data directory is the only place the app can write
 to: the units run with systemd hardening, and each app has its own user.
 
 Logs go to the journal: `journalctl -u laravel-rust-shop`.
@@ -116,8 +132,9 @@ sudo laravel-rust-shop migrate:status
 ### Several apps
 
 Apps under `services.laravel-rust.apps` are independent of each other. Give
-each one its own `port`; the module checks that no two apps listen on the same
-address.
+each one its own `port`. The module rejects two apps whose addresses overlap on
+the same port, such as `0.0.0.0` and `127.0.0.1`, or `localhost` and
+`127.0.0.1`. It does not check other services on the machine.
 
 ## Options
 
@@ -136,9 +153,10 @@ All options live under `services.laravel-rust.apps.<name>`.
 | `environmentFile`        | `null`                           | File with secrets such as `APP_KEY`, one `NAME=value` per line, read at runtime. Pass it as a string to keep the file out of the Nix store. |
 | `queue.workers`          | `1`                              | Number of `queue:work` processes. `0` runs none.                                                                                            |
 | `queue.extraArgs`        | `[ ]`                            | Extra arguments for `queue:work`, e.g. `[ "--queue" "high,default" ]`.                                                                      |
+| `queue.stopTimeout`      | `90`                             | Seconds a worker may take to stop on a deploy while running jobs finish. Keep it above the longest job timeout (60 s by default).           |
 | `scheduler.enable`       | `true`                           | Whether to run `schedule:run` every minute.                                                                                                 |
 | `database.createLocally` | `false`                          | Create a local PostgreSQL database and user named after `user`. The app connects over the Unix socket without a password.                   |
-| `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app.                                                                                          |
+| `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app. The app must trust it, see [Quick start](#2-run-it-on-a-server).                         |
 | `nginx.hostName`         | host part of `url`               | Name of the virtual host. Further settings go in `services.nginx.virtualHosts.<hostName>`.                                                  |
 
 The module sets `APP_ENV=production`, `APP_DEBUG=false` and
@@ -166,12 +184,16 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 | `cargoLock`   | Defaults to `{ lockFile = src + "/Cargo.lock"; }`.                  |
 | `binaryName`  | Name of the binary if it differs from `pname`.                      |
 
-Other arguments are passed on to `rustPlatform.buildRustPackage`. The build
-runs `npm run build` for the frontend and needs no network or database access.
-The app's tests are not run, because they need a database.
+Other arguments are passed on to `rustPlatform.buildRustPackage`. They add to
+the built-in values instead of replacing them: `nativeBuildInputs` and
+`buildInputs` are appended, `preBuild`, `postBuild` and `postInstall` run after
+the built-in steps, and `meta` and `passthru` are merged.
 
-The package contains the binary in `bin/` and `public/` and `resources/` in
-`share/<pname>/`.
+The build runs `npm run build` for the frontend and needs no network or
+database access. The app's tests are not run, because they need a database.
+
+The package contains the binary in `bin/` and `public/`, `resources/` and, if
+the app has translations, `lang/` in `share/<pname>/`.
 
 ## Not covered
 
@@ -180,6 +202,9 @@ The package contains the binary in `bin/` and `public/` and `resources/` in
 - Zero-downtime deploys: a deploy restarts the app.
 - Reverting migrations on a NixOS rollback.
 - MySQL and SQLite are not tested; PostgreSQL is.
+- Inertia server-side rendering: the build runs `npm run build`, not
+  `npm run build:ssr`, and no unit runs the SSR server
+  ([#4](https://github.com/leander-ow/laravel-rust-nix/issues/4)).
 
 ## License
 
