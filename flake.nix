@@ -29,7 +29,7 @@
           pname = "laravel-rust-skeleton";
           version = "0.1.0";
           src = ./example;
-          npmDepsHash = "sha256-ed+J6yNBKswEh1blgWWp5lVeB6sNKKBFgxXHVhmbjsg=";
+          npmDepsHash = "sha256-JtBpXmL87Mqqdglux7AecYLAt3IvT+r+didD2+UFZNc=";
         };
         default = self.packages.${pkgs.stdenv.hostPlatform.system}.example;
       });
