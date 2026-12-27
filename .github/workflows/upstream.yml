@@ -1,0 +1,42 @@
+name: upstream
+
+# Daily build of the latest Laravel Rust skeleton release with fresh dependencies,
+# as a new user would get it. The example app pins its lock files, so this catches
+# what it cannot: new crate versions (aws-lc-sys above all), a higher rust-version
+# than nixpkgs ships, and renamed commands the NixOS module relies on.
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-skeleton:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # nixpkgs stays locked in flake.lock, so a failure here comes from upstream;
+      # flake-check.yml covers the nixpkgs channel heads.
+      - name: Fetch the latest skeleton release
+        run: |
+          tag=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname \
+            https://github.com/laravel/rust 'v*' | head -n1 | cut -d/ -f3)
+          echo "Skeleton release: $tag"
+          app="$RUNNER_TEMP/app"
+          git clone --depth 1 --branch "$tag" https://github.com/laravel/rust "$app"
+          rm -rf "$app/.git"
+          nix shell --inputs-from . nixpkgs#cargo -c \
+            cargo generate-lockfile --manifest-path "$app/Cargo.toml"
+          hash=$(nix run --inputs-from . nixpkgs#prefetch-npm-deps -- "$app/package-lock.json")
+          echo "APP=$app" >> "$GITHUB_ENV"
+          echo "NPM_HASH=$hash" >> "$GITHUB_ENV"
+      - name: Build it and check the commands the module runs
+        run: |
+          nix build --impure --print-build-logs --no-link \
+            --expr 'import ./tests/upstream.nix (builtins.getFlake (toString ./.))' \
+            --argstr src "$APP" --argstr npmDepsHash "$NPM_HASH"
