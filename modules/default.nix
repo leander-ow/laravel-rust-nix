@@ -67,7 +67,7 @@ let
           description = ''
             Directory the app runs in (`APP_BASE_PATH`). It holds the writable `storage/`
             directory, which persists across deploys, and links to the package's
-            `public/` and `resources/`.
+            `public/`, `resources/` and, if the package has translations, `lang/`.
           '';
         };
 
@@ -297,6 +297,14 @@ let
             cd ${lib.escapeShellArg app.dataDir}
             ln -sfn ${appRoot app}/public public
             ln -sfn ${appRoot app}/resources resources
+            # The app reads its translations from lang/ and silently shows untranslated
+            # text without it. A link left from a package that had translations is
+            # removed; a directory the admin created is left alone.
+            if [ -d ${appRoot app}/lang ]; then
+              ln -sfn ${appRoot app}/lang lang
+            elif [ -L lang ]; then
+              rm lang
+            fi
             mkdir -p storage/app storage/logs
           '';
           ExecStart = "${exe app} migrate --force --no-interaction";

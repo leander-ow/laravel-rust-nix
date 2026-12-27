@@ -4,6 +4,7 @@
 #   $out/bin/<binary>            the app binary
 #   $out/share/<pname>/public    static assets incl. the Vite build
 #   $out/share/<pname>/resources views and other runtime resources
+#   $out/share/<pname>/lang      translations, if the app has any
 {
   lib,
   rustPlatform,
@@ -102,6 +103,10 @@ rustPlatform.buildRustPackage (
       share=$out/share/${pname}
       mkdir -p $share
       cp -r public resources $share/
+      # New apps have no lang/ until they add a language.
+      if [ -d lang ]; then
+        cp -r lang $share/
+      fi
     ''
     + args.postInstall or "";
 
