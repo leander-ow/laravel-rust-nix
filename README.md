@@ -103,8 +103,9 @@ returns.
 
 The app runs in its data directory, `/var/lib/laravel-rust/<name>` by default.
 `storage/` lives there and survives deploys; `public/`, `resources/` and, for
-a translated app, `lang/` are links into the package. The data directory is the only place the app can write
-to: the units run with systemd hardening, and each app has its own user.
+a translated app, `lang/` are links into the package. The data directory is
+the only place the app can write to: the units run with systemd hardening, and
+each app has its own user.
 
 Logs go to the journal: `journalctl -u laravel-rust-shop`.
 
