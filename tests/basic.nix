@@ -15,6 +15,19 @@ let
     version = "0.1.1";
   } "cp -r ${example} $out";
 
+  # The same app without translations, like a release that drops lang/.
+  exampleNoLang =
+    pkgs.runCommand "${example.pname}-no-lang"
+      {
+        inherit (example) pname meta;
+        version = "0.1.0";
+      }
+      ''
+        cp -r ${example} $out
+        chmod -R u+w $out
+        rm -r $out/share/${example.pname}/lang
+      '';
+
   dataDir = app: "/var/lib/laravel-rust/${app}";
   storage = app: "${dataDir app}/storage";
 in
@@ -67,6 +80,8 @@ pkgs.testers.runNixOSTest {
             DEMO_STRING = "from nix";
             DEMO_INT = 3;
             DEMO_BOOL = true;
+            # Selects lang/de.json.
+            APP_LOCALE = "de";
           };
         };
 
@@ -83,6 +98,8 @@ pkgs.testers.runNixOSTest {
       specialisation = {
         v2.configuration.services.laravel-rust.apps.example.package = lib.mkForce exampleV2;
 
+        no-lang.configuration.services.laravel-rust.apps.example.package = lib.mkForce exampleNoLang;
+
         # Points the app at a database that does not exist, so migrations fail.
         broken-db.configuration.services.laravel-rust.apps.example.environment.DATABASE_URL =
           "postgres://nobody@localhost/nowhere?host=/run/postgresql&sslmode=disable";
@@ -95,6 +112,7 @@ pkgs.testers.runNixOSTest {
     EXAMPLE_EXE = "${lib.getExe example}"
     EXAMPLE_SHARE = "${example}/share/${example.pname}"
     EXAMPLE_V2 = "${exampleV2}"
+    EXAMPLE_NO_LANG = "${exampleNoLang}"
     EXAMPLE_DATA = "${dataDir "example"}"
     EXAMPLE_STORAGE = "${storage "example"}"
     SECOND_STORAGE = "${storage "second"}"
