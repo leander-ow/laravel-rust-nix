@@ -29,8 +29,8 @@
   # Name of the binary, i.e. [package].name in Cargo.toml.
   binaryName ? pname,
   # Any other argument of rustPlatform.buildRustPackage. These are combined with the
-  # built-in values: nativeBuildInputs and buildInputs are appended, preBuild,
-  # postBuild and postInstall run after the built-in steps, meta and passthru are merged.
+  # built-in values: nativeBuildInputs and buildInputs are appended, postBuild and
+  # postInstall run after the built-in steps, meta and passthru are merged.
   ...
 }@args:
 
@@ -44,23 +44,24 @@ let
     "binaryName"
     "nativeBuildInputs"
     "buildInputs"
-    "preBuild"
     "postBuild"
     "postInstall"
     "meta"
     "passthru"
   ];
 
-  # laravel-rust pulls in aws-lc-sys (TLS), which nixpkgs makes link a system AWS-LC.
-  # The aws-lc setup hook points AWS_LC_SYS_SYSTEM_DIR at the dev output, which lacks
-  # the libraries, so hand the crate one directory with headers and libraries.
-  awsLcJoined = symlinkJoin {
-    name = "aws-lc-joined";
-    paths = [
-      (lib.getDev aws-lc)
-      (lib.getLib aws-lc)
-    ];
-  };
+  # Headers and libraries in one directory, for AWS_LC_SYS_SYSTEM_DIR. Only kept for
+  # dev shells created from an older template, which still export it.
+  awsLcSystemDir =
+    lib.warn
+      "laravel-rust-nix: awsLcSystemDir is deprecated and will be removed; remove the AWS_LC_SYS_SYSTEM_DIR export from your dev shell, aws-lc-sys finds AWS-LC through pkg-config."
+      (symlinkJoin {
+        name = "aws-lc-joined";
+        paths = [
+          (lib.getDev aws-lc)
+          (lib.getLib aws-lc)
+        ];
+      });
 in
 rustPlatform.buildRustPackage (
   {
@@ -84,12 +85,9 @@ rustPlatform.buildRustPackage (
     ]
     ++ args.nativeBuildInputs or [ ];
 
+    # laravel-rust pulls in aws-lc-sys (TLS). nixpkgs' cargo hook makes it link a
+    # system AWS-LC, which it finds through pkg-config.
     buildInputs = [ aws-lc ] ++ args.buildInputs or [ ];
-
-    preBuild = ''
-      export AWS_LC_SYS_SYSTEM_DIR=${awsLcJoined}
-    ''
-    + args.preBuild or "";
 
     # The app's tests need a running PostgreSQL database.
     doCheck = false;
@@ -110,9 +108,8 @@ rustPlatform.buildRustPackage (
     ''
     + args.postInstall or "";
 
-    # Lets dev shells apply the same AWS-LC fix to local cargo builds.
     passthru = {
-      awsLcSystemDir = awsLcJoined;
+      inherit awsLcSystemDir;
     }
     // args.passthru or { };
 

@@ -30,7 +30,6 @@ let
     "nativeBuildInputs adds the extra input" = hasInput pkgs.jq app.nativeBuildInputs;
     "buildInputs keeps aws-lc" = hasInput pkgs.aws-lc app.buildInputs;
     "buildInputs adds the extra input" = hasInput pkgs.zlib app.buildInputs;
-    "preBuild keeps the AWS-LC fix" = contains "AWS_LC_SYS_SYSTEM_DIR" app.preBuild;
     "preBuild adds the extra step" = contains "extra-pre-build" app.preBuild;
     "postBuild keeps the Vite build" = contains "npm run build" app.postBuild;
     "postBuild adds the extra step" = contains "extra-post-build" app.postBuild;
