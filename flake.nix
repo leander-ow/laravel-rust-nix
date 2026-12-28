@@ -55,10 +55,6 @@
               pkgs.clippy
               pkgs.rustfmt
             ];
-            # The aws-lc setup hook points this at the headers-only output.
-            shellHook = ''
-              export AWS_LC_SYS_SYSTEM_DIR=${example.awsLcSystemDir}
-            '';
           };
         }
       );

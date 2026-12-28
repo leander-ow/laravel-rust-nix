@@ -59,9 +59,6 @@
               pkgs.clippy
               pkgs.rustfmt
             ];
-            shellHook = ''
-              export AWS_LC_SYS_SYSTEM_DIR=${app.awsLcSystemDir}
-            '';
           };
         }
       );
