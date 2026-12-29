@@ -68,6 +68,8 @@
 
         vm-basic = import ./tests/basic.nix { inherit self pkgs; };
 
+        vm-https = import ./tests/https.nix { inherit self pkgs; };
+
         template = import ./tests/template.nix { inherit self nixpkgs pkgs; };
 
         port-check = import ./tests/port-check.nix { inherit self nixpkgs pkgs; };
