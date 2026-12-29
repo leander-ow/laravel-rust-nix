@@ -1,0 +1,3 @@
+# example/ is the vendored Laravel Rust skeleton plus test additions; keep it
+# out of the language statistics.
+example/** linguist-vendored
