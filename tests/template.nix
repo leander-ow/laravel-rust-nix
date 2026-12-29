@@ -8,13 +8,17 @@
 }:
 
 let
+  inherit (pkgs) lib;
   inherit (pkgs.stdenv.hostPlatform) system;
 
   template = import ../templates/default/flake.nix;
 
+  # Stands in for the app's flake: like a real one, it has _type and an outPath
+  # string that refers to the store.
   app = template.outputs {
     self = app // {
-      outPath = ../example;
+      _type = "flake";
+      outPath = "${../example}";
     };
     inherit nixpkgs;
     laravel-rust-nix = self;
@@ -41,10 +45,16 @@ let
     ];
   };
 
+  # The template passes `src = self`; Rust code must stay out of the Vite build.
+  frontendSrc = app.packages.${system}.default.frontend.src;
+
   evaluated = map builtins.unsafeDiscardStringContext [
     app.packages.${system}.default.drvPath
     app.devShells.${system}.default.drvPath
     server.config.system.build.toplevel.drvPath
   ];
 in
+assert lib.assertMsg (
+  !builtins.pathExists "${frontendSrc}/src" && builtins.pathExists "${frontendSrc}/resources"
+) "template: the frontend source must leave out src/ and keep resources/";
 pkgs.writeText "check-template" (builtins.concatStringsSep "\n" evaluated)

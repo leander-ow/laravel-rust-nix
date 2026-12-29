@@ -182,16 +182,22 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 | `version`     | Package version.                                                    |
 | `src`         | App source with `Cargo.toml`, `Cargo.lock` and `package-lock.json`. |
 | `npmDepsHash` | Hash of the npm dependencies.                                       |
+| `frontendSrc` | Source of the Vite build; defaults to `src` without Rust code.      |
 | `cargoLock`   | Defaults to `{ lockFile = src + "/Cargo.lock"; }`.                  |
 | `binaryName`  | Name of the binary if it differs from `pname`.                      |
 
 Other arguments are passed on to `rustPlatform.buildRustPackage`. They add to
 the built-in values instead of replacing them: `nativeBuildInputs` and
-`buildInputs` are appended, `postBuild` and `postInstall` run after the
-built-in steps, and `meta` and `passthru` are merged.
+`buildInputs` are appended, `postInstall` runs after the built-in steps, and
+`meta` and `passthru` are merged.
 
-The build runs `npm run build` for the frontend and needs no network or
-database access. The app's tests are not run, because they need a database.
+The build needs no network or database access. The app's tests are not run,
+because they need a database. `npm run build` runs in a derivation of its own,
+`passthru.frontend`, so a change to Rust code alone does not run it again. Its
+source leaves out paths Vite does not read, such as `src/`, `database/`,
+`tests/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `flake.nix` and
+`flake.lock`. If Tailwind scans Rust code for class names in your app, pass
+`frontendSrc = src;`.
 
 The package contains the binary in `bin/` and `public/`, `resources/` and, if
 the app has translations, `lang/` in `share/<pname>/`.
