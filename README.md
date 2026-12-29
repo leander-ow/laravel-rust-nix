@@ -103,8 +103,9 @@ returns.
 
 The app runs in its data directory, `/var/lib/laravel-rust/<name>` by default.
 `storage/` lives there and survives deploys; `public/`, `resources/` and, for
-a translated app, `lang/` are links into the package. The data directory is the only place the app can write
-to: the units run with systemd hardening, and each app has its own user.
+a translated app, `lang/` are links into the package. The data directory is
+the only place the app can write to: the units run with systemd hardening, and
+each app has its own user.
 
 Logs go to the journal: `journalctl -u laravel-rust-shop`.
 
@@ -153,7 +154,7 @@ All options live under `services.laravel-rust.apps.<name>`.
 | `environmentFile`        | `null`                           | File with secrets such as `APP_KEY`, one `NAME=value` per line, read at runtime. Pass it as a string to keep the file out of the Nix store. |
 | `queue.workers`          | `1`                              | Number of `queue:work` processes. `0` runs none.                                                                                            |
 | `queue.extraArgs`        | `[ ]`                            | Extra arguments for `queue:work`, e.g. `[ "--queue" "high,default" ]`.                                                                      |
-| `queue.stopTimeout`      | `90`                             | Seconds a worker may take to stop on a deploy while running jobs finish. Keep it above the longest job timeout (60 s by default).           |
+| `queue.stopTimeout`      | `150`                            | Seconds a worker may take to stop on a deploy while running jobs finish. Keep it above twice the longest job timeout (60 s by default).     |
 | `scheduler.enable`       | `true`                           | Whether to run `schedule:run` every minute.                                                                                                 |
 | `database.createLocally` | `false`                          | Create a local PostgreSQL database and user named after `user`. The app connects over the Unix socket without a password.                   |
 | `nginx.enable`           | `false`                          | Add an nginx virtual host that proxies to the app. The app must trust it, see [Quick start](#2-run-it-on-a-server).                         |
@@ -181,16 +182,22 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 | `version`     | Package version.                                                    |
 | `src`         | App source with `Cargo.toml`, `Cargo.lock` and `package-lock.json`. |
 | `npmDepsHash` | Hash of the npm dependencies.                                       |
+| `frontendSrc` | Source of the Vite build; defaults to `src` without Rust code.      |
 | `cargoLock`   | Defaults to `{ lockFile = src + "/Cargo.lock"; }`.                  |
 | `binaryName`  | Name of the binary if it differs from `pname`.                      |
 
 Other arguments are passed on to `rustPlatform.buildRustPackage`. They add to
 the built-in values instead of replacing them: `nativeBuildInputs` and
-`buildInputs` are appended, `preBuild`, `postBuild` and `postInstall` run after
-the built-in steps, and `meta` and `passthru` are merged.
+`buildInputs` are appended, `postInstall` runs after the built-in steps, and
+`meta` and `passthru` are merged.
 
-The build runs `npm run build` for the frontend and needs no network or
-database access. The app's tests are not run, because they need a database.
+The build needs no network or database access. The app's tests are not run,
+because they need a database. `npm run build` runs in a derivation of its own,
+`passthru.frontend`, so a change to Rust code alone does not run it again. Its
+source leaves out paths Vite does not read, such as `src/`, `database/`,
+`tests/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `flake.nix` and
+`flake.lock`. If Tailwind scans Rust code for class names in your app, pass
+`frontendSrc = src;`.
 
 The package contains the binary in `bin/` and `public/`, `resources/` and, if
 the app has translations, `lang/` in `share/<pname>/`.
