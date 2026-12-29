@@ -121,6 +121,23 @@ with subtest("a crashed web server is restarted"):
         timeout=30,
     )
 
+with subtest("stopping the web server lets a running request finish"):
+    # The request takes 5 s. A server that is killed answers nothing, one that
+    # stops waiting too early answers 503.
+    machine.succeed(
+        "curl -sS -o /tmp/slow-request.json -w '%{http_code}' "
+        "http://localhost:8000/api/slow-request > /tmp/slow-request.status 2>&1 &"
+    )
+    machine.wait_until_succeeds(
+        f"test -f {EXAMPLE_STORAGE}/app/markers/slow-request-started", timeout=30
+    )
+    machine.succeed("systemctl restart laravel-rust-example.service")
+    machine.wait_until_succeeds("test -s /tmp/slow-request.status", timeout=30)
+    status = machine.succeed("cat /tmp/slow-request.status")
+    assert status == "200", f"the request was cut off: {status}"
+    assert json.loads(machine.succeed("cat /tmp/slow-request.json"))["finished"]
+    wait_for_app("example", 8000, workers=2)
+
 with subtest("deploying a new version keeps storage/ and restarts every process"):
     machine.succeed(f"echo upload > {EXAMPLE_STORAGE}/app/upload.txt")
     processes = [
