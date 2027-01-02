@@ -12,7 +12,8 @@ nixos-unstable and NixOS 26.11.
 
 ### 1. Package the app
 
-In the repository of your app, add the flake template:
+In the repository of your app, add the flake template. If the repository
+already has a `flake.nix`, see [Existing flake](#existing-flake) instead.
 
 ```sh
 nix flake init -t github:leander-ow/laravel-rust-nix
@@ -80,6 +81,72 @@ generated URLs start with `http://` even with HTTPS. In `src/app.rs`:
 .with_middleware(|middleware, _| {
     middleware.trust_proxies(["127.0.0.1"]);
 })
+```
+
+## Existing flake
+
+A repository that already has a `flake.nix` takes the pieces of the template it
+needs. First the input:
+
+```nix
+{
+  inputs.laravel-rust-nix = {
+    url = "github:leander-ow/laravel-rust-nix";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+}
+```
+
+`follows` matters here: the build function uses the `pkgs` you pass it, but
+without `follows` the lock file holds a second nixpkgs for this flake's own
+inputs, and `nix flake update` updates the two separately.
+
+The package goes next to your other packages for a system, with `pkgs` being
+nixpkgs for that system:
+
+```nix
+{
+  # … your other packages
+  default = laravel-rust-nix.lib.buildLaravelRustApp pkgs {
+    pname = "shop";
+    version = "0.1.0";
+    src = ./.;
+    npmDepsHash = "sha256-…";
+  };
+}
+```
+
+If the app lives in a subdirectory, pass it as a path, `src = ./shop;`, not as
+a string such as `"${self}/shop"`: the build function can only leave Rust code
+out of the Vite build's source for paths, so with a string every Rust change
+runs `npm run build` again. `Cargo.lock` and `package-lock.json` must be
+tracked by git, like the rest of the source.
+
+The NixOS module, so the server only imports one module and the package comes
+with it:
+
+```nix
+{
+  nixosModules.default =
+    { pkgs, ... }:
+    {
+      imports = [ laravel-rust-nix.nixosModules.default ];
+      services.laravel-rust.apps.shop.package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    };
+}
+```
+
+An existing dev shell needs the package's build inputs and the variable that
+makes `aws-lc-sys` link nixpkgs' AWS-LC. `inputsFrom` takes the inputs but not
+the environment, so set it yourself; without it, the first `cargo build` in the
+shell compiles AWS-LC from source:
+
+```nix
+pkgs.mkShell {
+  inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+  env.AWS_LC_SYS_USE_SYSTEM = "1";
+  # … your own packages
+}
 ```
 
 ## How it works
