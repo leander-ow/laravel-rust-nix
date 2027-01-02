@@ -48,6 +48,9 @@ pkgs.testers.runNixOSTest {
       imports = [ self.nixosModules.default ];
 
       virtualisation.memorySize = 2048;
+      # Two apps, PostgreSQL and nginx share the VM; a second core makes boot and
+      # deploys faster.
+      virtualisation.cores = 2;
 
       # Stands in for a secret manager such as agenix or sops-nix: creates the
       # environment files at boot, outside the Nix store.
