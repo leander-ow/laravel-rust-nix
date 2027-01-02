@@ -192,7 +192,9 @@ derivation of their own, `passthru.cargoArtifacts`, which is reused as long as
 `Cargo.toml` and `Cargo.lock` stay the same. Unlike crane's default, it runs
 only `cargo build`, not `cargo check`. To reuse it for `craneLib.cargoClippy`
 without checking the dependencies again, pass
-`cargoCheckCommand = "cargoWithProfile check";`. Other arguments are passed on to
+`cargoCheckCommand = "cargoWithProfile check";`. A variant of the same app,
+with the same `Cargo.lock`, can pass `cargoArtifacts` from another build to
+compile only its own code. Other arguments are passed on to
 `craneLib.buildPackage`, and those that affect how dependencies compile, such
 as `cargoExtraArgs`, to the dependency build as well. They add to the built-in
 values instead of replacing them: `nativeBuildInputs` and `buildInputs` are

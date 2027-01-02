@@ -34,6 +34,16 @@ let
     rustToolchain = _: toolchain;
   };
 
+  # Reuses the dependencies of the build above, like a variant of the same app.
+  withArtifacts = self.lib.buildLaravelRustApp pkgs {
+    pname = "build-args-artifacts";
+    version = "0.1.0";
+    src = ../example;
+    npmDepsHash = app.npmDeps.outputHash;
+    binaryName = "laravel-rust-skeleton";
+    inherit (app) cargoArtifacts;
+  };
+
   # mkDerivation swaps packages for their dev output, so compare by name.
   hasInput = drv: list: lib.elem (lib.getName drv) (map lib.getName list);
   contains = lib.hasInfix;
@@ -58,6 +68,8 @@ let
     "the dependency build gets the extra input" = hasInput pkgs.zlib app.cargoArtifacts.buildInputs;
     "the dependency build gets the extra variable" = app.cargoArtifacts.EXTRA_ENV or null == "1";
     "passthru keeps cargoArtifacts" = app ? cargoArtifacts;
+    "cargoArtifacts from the caller replace the dependency build" =
+      withArtifacts.cargoArtifacts == app.cargoArtifacts;
     "passthru adds the extra attribute" = app.extra or false;
     "rustToolchain replaces cargo" = hasInput toolchain withToolchain.nativeBuildInputs;
     "rustToolchain replaces cargo in the dependency build" =
