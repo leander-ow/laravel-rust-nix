@@ -60,6 +60,7 @@ let
     "postInstall"
     "meta"
     "passthru"
+    "cargoArtifacts"
   ];
 
   # Paths of a Laravel Rust app that the Vite build does not read: Rust code, its
@@ -166,13 +167,15 @@ let
   # The compiled dependencies, reused as long as Cargo.toml and Cargo.lock do not
   # change. crane runs `cargo check` before `cargo build` here, for derivations such
   # as cargoClippy that reuse the artifacts. The app build only needs `cargo build`,
-  # so skip it unless the caller sets cargoCheckCommand.
-  cargoArtifacts = crane.buildDepsOnly (
-    {
-      cargoCheckCommand = "true";
-    }
-    // commonArgs
-  );
+  # so skip it unless the caller sets cargoCheckCommand. A caller can pass the
+  # cargoArtifacts of another build of the same Cargo.lock instead.
+  cargoArtifacts =
+    args.cargoArtifacts or (crane.buildDepsOnly (
+      {
+        cargoCheckCommand = "true";
+      }
+      // commonArgs
+    ));
 in
 crane.buildPackage (
   commonArgs
