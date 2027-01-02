@@ -225,8 +225,8 @@ the app has translations, `lang/` in `share/<pname>/`.
 
 By default, the app builds with the `rustc` and `cargo` nixpkgs ships. An app
 that pins its toolchain in `rust-toolchain.toml`, for example because it needs a
-newer `rust-version` or the `wasm32-unknown-unknown` target, passes its own, for
-example from [rust-overlay](https://github.com/oxalica/rust-overlay):
+newer `rust-version` than nixpkgs has, passes its own, for example from
+[rust-overlay](https://github.com/oxalica/rust-overlay):
 
 ```nix
 laravel-rust-nix.lib.buildLaravelRustApp pkgs {
@@ -239,6 +239,10 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 here, a function from `pkgs` to one; the function form also works when cross
 compiling. Only the nixpkgs toolchain is tested. `passthru.craneLib` is crane
 with the chosen toolchain, for a dev shell with the same toolchain.
+
+The toolchain builds the Rust package only. The Vite build in
+`passthru.frontend` does not see it, so a crate that the frontend imports, such
+as one compiled to WebAssembly, cannot be built there yet.
 
 ## Not covered
 
