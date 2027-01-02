@@ -85,6 +85,11 @@ with subtest("scheduled tasks run every minute, even while one is still running"
     for _ in range(2):
         before = mtime(marker)
         machine.wait_until_succeeds(f'[ "$(stat -c %Y {marker})" -gt {before} ]', timeout=70)
+    # Stops the slow task within a second. Otherwise one is always running, and
+    # every later deploy waits 30 s until systemd kills the scheduler.
+    machine.succeed(
+        f"runuser -u laravel-example -- touch {EXAMPLE_STORAGE}/app/markers/stop-slow"
+    )
 
 with subtest("no secret from the environment files is in the Nix store"):
     secrets = {}

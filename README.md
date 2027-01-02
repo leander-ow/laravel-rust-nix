@@ -115,6 +115,12 @@ Logs go to the journal: `journalctl -u laravel-rust-shop`.
 restarts the web server and the workers. Apps whose package did not change
 keep running.
 
+The scheduler restarts as well. It waits up to 30 seconds for running
+scheduled tasks, then systemd stops it and the tasks are cut off. As the
+[scheduling docs](https://laravel.com/rust/docs/scheduling) recommend, run
+longer work as a queued job: a stopping queue worker lets its jobs finish, for
+up to `queue.stopTimeout`.
+
 Rolling back to an older generation starts the old binary without extra
 steps. Migrations are not reverted: the old binary runs against the newer
 schema. Laravel Rust ignores migrations it does not know, so this works as
