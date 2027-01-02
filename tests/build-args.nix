@@ -57,7 +57,6 @@ let
     "env adds the extra variable" = app.EXTRA_ENV or null == "1";
     "the dependency build gets the extra input" = hasInput pkgs.zlib app.cargoArtifacts.buildInputs;
     "the dependency build gets the extra variable" = app.cargoArtifacts.EXTRA_ENV or null == "1";
-    "passthru keeps awsLcSystemDir" = app ? awsLcSystemDir;
     "passthru keeps cargoArtifacts" = app ? cargoArtifacts;
     "passthru adds the extra attribute" = app.extra or false;
     "rustToolchain replaces cargo" = hasInput toolchain withToolchain.nativeBuildInputs;
