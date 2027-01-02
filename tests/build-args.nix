@@ -50,6 +50,14 @@ let
     inherit (app) cargoArtifacts;
   };
 
+  # Only its frontend source is looked at; the fixture has no Cargo.lock to build.
+  workspace = self.lib.buildLaravelRustApp pkgs {
+    pname = "build-args-workspace";
+    version = "0.1.0";
+    src = ./workspace;
+    npmDepsHash = lib.fakeHash;
+  };
+
   # mkDerivation swaps packages for their dev output, so compare by name.
   hasInput = drv: list: lib.elem (lib.getName drv) (map lib.getName list);
   contains = lib.hasInfix;
@@ -97,6 +105,18 @@ let
     "the frontend source leaves out src/" = !builtins.pathExists "${app.frontend.src}/src";
     "the frontend source leaves out Cargo.lock" = !builtins.pathExists "${app.frontend.src}/Cargo.lock";
     "the frontend source keeps resources/" = builtins.pathExists "${app.frontend.src}/resources";
+    "the frontend source leaves out Rust code in crates/" =
+      !builtins.pathExists "${workspace.frontend.src}/crates/ui/src/lib.rs";
+    "the frontend source leaves out build.rs in crates/" =
+      !builtins.pathExists "${workspace.frontend.src}/crates/ui/build.rs";
+    "the frontend source leaves out Cargo.toml in crates/" =
+      !builtins.pathExists "${workspace.frontend.src}/crates/ui/Cargo.toml";
+    "the frontend source leaves out the workspace Cargo.toml" =
+      !builtins.pathExists "${workspace.frontend.src}/Cargo.toml";
+    "the frontend source keeps other files in crates/" =
+      builtins.pathExists "${workspace.frontend.src}/crates/ui/assets/logo.svg";
+    "the frontend source keeps package.json" =
+      builtins.pathExists "${workspace.frontend.src}/package.json";
   };
 
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) checks);
