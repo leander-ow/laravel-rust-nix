@@ -69,22 +69,27 @@ let
     "cargoArtifacts"
   ];
 
-  # Paths of a Laravel Rust app that the Vite build does not read: Rust code, its
-  # build files and data, and the app's own flake. The skeleton's
+  # Top-level paths of a Laravel Rust app that the Vite build does not read: Rust
+  # code, its build files and data, and the app's own flake. The skeleton's
   # resources/css/app.css excludes src/ from Tailwind's class scan as well.
   notFrontend = [
     ".cargo"
-    "Cargo.lock"
-    "Cargo.toml"
-    "build.rs"
     "database"
     "flake.lock"
     "flake.nix"
+    "rust-toolchain"
+    "rust-toolchain.toml"
     "src"
     "storage"
     "target"
     "tests"
   ];
+
+  # Rust sources and manifests anywhere in the tree, such as the crates of a
+  # workspace under crates/, and build.rs and Cargo.toml at the top.
+  rustFiles = lib.fileset.fileFilter (
+    file: file.hasExt "rs" || file.name == "Cargo.toml" || file.name == "Cargo.lock"
+  );
 
   # Only sources that are already on disk can be filtered: a path, a lib.cleanSource
   # result or a flake such as `self`. Others are used as they are.
@@ -102,11 +107,13 @@ let
     if root == null then
       src
     else
+      let
+        all = if src ? _isLibCleanSourceWith then lib.fileset.fromSource src else root;
+        topLevel = map (path: lib.fileset.maybeMissing (root + "/${path}")) notFrontend;
+      in
       lib.fileset.toSource {
         inherit root;
-        fileset = lib.fileset.difference (
-          if src ? _isLibCleanSourceWith then lib.fileset.fromSource src else root
-        ) (lib.fileset.unions (map (path: lib.fileset.maybeMissing (root + "/${path}")) notFrontend));
+        fileset = lib.fileset.difference all (lib.fileset.unions ([ (rustFiles root) ] ++ topLevel));
       };
 
   frontendSource = if frontendSrc == null then defaultFrontendSrc else frontendSrc;

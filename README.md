@@ -281,9 +281,11 @@ compiles its own copy instead.
 The build needs no network or database access. The app's tests are not run,
 because they need a database. `npm run build` runs in a derivation of its own,
 `passthru.frontend`, so a change to Rust code alone does not run it again. Its
-source leaves out paths Vite does not read, such as `src/`, `database/`,
-`tests/`, `Cargo.toml`, `Cargo.lock`, `build.rs`, `.cargo/`, `flake.nix` and
-`flake.lock`. If Tailwind scans Rust code for class names in your app, pass
+source leaves out every `*.rs`, `Cargo.toml` and `Cargo.lock` in the tree, also
+those of workspace crates under `crates/` or similar, and the top-level paths
+`src/`, `database/`, `tests/`, `storage/`, `target/`, `.cargo/`,
+`rust-toolchain.toml`, `flake.nix` and `flake.lock`. Other files in a crate's
+directory stay in. If Tailwind scans Rust code for class names in your app, pass
 `frontendSrc = src;`.
 
 The package contains the binary in `bin/` and `public/`, `resources/` and, if
@@ -359,10 +361,8 @@ shop
 The frontend then imports it, for example with
 `import init from './wasm/calc.wasm?init';`. A crate that uses `wasm-bindgen`
 also runs `wasm-bindgen` on the output, with `wasm-bindgen-cli` in the version
-of its `Cargo.lock`. The default frontend source keeps `wasm/`
-([#33](https://github.com/leander-ow/laravel-rust-nix/issues/33)); pass a
-`frontendSrc` without it so a change to the crate builds the frontend only
-through `calc`.
+of its `Cargo.lock`. The default frontend source leaves out the crate's Rust
+files, so a change to them reaches the Vite build only through `calc`.
 
 ## Not covered
 
