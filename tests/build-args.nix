@@ -1,5 +1,6 @@
 # Checks that extra arguments of the build function extend the built-in ones
-# instead of replacing them. Evaluates the derivation only: building it would
+# instead of replacing them, also in the dependency build, and that rustToolchain
+# replaces the toolchain. Evaluates the derivations only: building them would
 # compile the example a second time.
 { self, pkgs }:
 
@@ -17,8 +18,20 @@ let
     preBuild = "echo extra-pre-build";
     postBuild = "echo extra-post-build";
     postInstall = "echo extra-post-install";
+    env.EXTRA_ENV = "1";
     meta.description = "extra meta";
     passthru.extra = true;
+  };
+
+  # Any derivation stands in for a toolchain; this only checks that it is used.
+  toolchain = pkgs.writeShellScriptBin "cargo" "";
+  withToolchain = self.lib.buildLaravelRustApp pkgs {
+    pname = "build-args-toolchain";
+    version = "0.1.0";
+    src = ../example;
+    npmDepsHash = app.npmDeps.outputHash;
+    binaryName = "laravel-rust-skeleton";
+    rustToolchain = _: toolchain;
   };
 
   # mkDerivation swaps packages for their dev output, so compare by name.
@@ -40,8 +53,16 @@ let
     "postInstall adds the extra step" = contains "extra-post-install" app.postInstall;
     "meta keeps mainProgram" = app.meta.mainProgram or null == "laravel-rust-skeleton";
     "meta adds the extra attribute" = app.meta.description or null == "extra meta";
+    "env keeps AWS_LC_SYS_USE_SYSTEM" = app.AWS_LC_SYS_USE_SYSTEM or null == "1";
+    "env adds the extra variable" = app.EXTRA_ENV or null == "1";
+    "the dependency build gets the extra input" = hasInput pkgs.zlib app.cargoArtifacts.buildInputs;
+    "the dependency build gets the extra variable" = app.cargoArtifacts.EXTRA_ENV or null == "1";
     "passthru keeps awsLcSystemDir" = app ? awsLcSystemDir;
+    "passthru keeps cargoArtifacts" = app ? cargoArtifacts;
     "passthru adds the extra attribute" = app.extra or false;
+    "rustToolchain replaces cargo" = hasInput toolchain withToolchain.nativeBuildInputs;
+    "rustToolchain replaces cargo in the dependency build" =
+      hasInput toolchain withToolchain.cargoArtifacts.nativeBuildInputs;
     # A change to these must not rebuild the frontend.
     "the frontend source leaves out src/" = !builtins.pathExists "${app.frontend.src}/src";
     "the frontend source leaves out Cargo.lock" = !builtins.pathExists "${app.frontend.src}/Cargo.lock";
