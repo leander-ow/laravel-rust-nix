@@ -1,0 +1,133 @@
+name: sync skeleton
+
+# Opens a pull request against the current release branch when laravel/rust has a
+# new release. Another repository's release cannot trigger a workflow here, so this
+# checks once a day.
+on:
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  sync:
+    name: Sync example/ with the skeleton
+    runs-on: ubuntu-latest
+    # github.token only reads: checkout and looking for an existing pull request.
+    # Pushing and opening the pull request use a GitHub App token (last two steps):
+    # a pull request opened with github.token would not run flake-check, and
+    # github-actions[bot] may not open pull requests in this repository.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find the skeleton release and the release branch
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --quiet --no-tags https://github.com/laravel/rust '+refs/tags/v*:refs/skeleton/v*'
+          tag=$(git for-each-ref --format='%(refname:lstrip=2)' refs/skeleton/ \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)
+          sync="chore/skeleton-$tag"
+
+          # A closed pull request counts too, so a rejected update does not come back.
+          if [ -n "$(gh pr list --head "$sync" --state all --json number --jq '.[].number')" ]; then
+            echo "There already is a pull request for $tag."
+            exit 0
+          fi
+
+          # The newest release/<version> that is not released yet, else the next patch version.
+          released=$(git tag --list 'v*' | sed 's/^v//' | sort -V | tail -n1)
+          open=$(git for-each-ref --format='%(refname:lstrip=4)' refs/remotes/origin/release/ \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          if [ -n "$open" ] && [ "$open" != "$released" ] \
+            && [ "$(printf '%s\n' "$released" "$open" | sort -V | tail -n1)" = "$open" ]; then
+            base="release/$open"
+            start="origin/$base"
+            create=false
+          else
+            base="release/${released%.*}.$((${released##*.} + 1))"
+            start=origin/main
+            create=true
+          fi
+          echo "Skeleton $tag, target $base (create: $create)"
+
+          # The script comes from main; the release branch may not have it yet.
+          cp .github/scripts/sync-skeleton.sh "$RUNNER_TEMP/"
+          git switch --quiet --create "$sync" "$start"
+          "$RUNNER_TEMP/sync-skeleton.sh" "$tag" "$RUNNER_TEMP/body.md"
+          if git diff --cached --quiet; then
+            # Without a change there is no pull request, so files to merge by hand show up here.
+            if grep -q "manual merge" "$RUNNER_TEMP/body.md"; then
+              echo "::warning::$tag only changes files that need a manual merge, see the log."
+            fi
+            echo "Nothing to take over."
+            exit 0
+          fi
+          {
+            echo "tag=$tag"
+            echo "sync=$sync"
+            echo "base=$base"
+            echo "create=$create"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.find.outputs.tag
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Update Cargo.lock and npmDepsHash
+        if: steps.find.outputs.tag
+        run: |
+          # Only what the new Cargo.toml requires, so the pull request holds the skeleton
+          # update and nothing else. upstream.yml covers the newest crate versions.
+          if ! git diff --cached --quiet -- example/Cargo.toml; then
+            nix shell --inputs-from . nixpkgs#cargo -c \
+              cargo update --workspace --manifest-path example/Cargo.toml
+            git add example/Cargo.lock
+          fi
+          if ! git diff --cached --quiet -- example/package-lock.json; then
+            hash=$(nix run --inputs-from . nixpkgs#prefetch-npm-deps -- example/package-lock.json)
+            sed -i "s|npmDepsHash = \"sha256-[^\"]*\"|npmDepsHash = \"$hash\"|" flake.nix
+            grep -qF "$hash" flake.nix
+            git add flake.nix
+          fi
+      # Only now, so the steps before never see a token that can write.
+      - name: Get a token from the GitHub App
+        id: app
+        if: steps.find.outputs.tag
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the pull request
+        if: steps.find.outputs.tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          TAG: ${{ steps.find.outputs.tag }}
+          SYNC: ${{ steps.find.outputs.sync }}
+          BASE: ${{ steps.find.outputs.base }}
+          CREATE: ${{ steps.find.outputs.create }}
+        run: |
+          # The commit is the app's, like the pull request.
+          bot="${APP_SLUG}[bot]"
+          id=$(gh api "/users/$bot" --jq .id)
+          git config user.name "$bot"
+          git config user.email "$id+$bot@users.noreply.github.com"
+          git commit --quiet -m "chore(example): update to skeleton $TAG"
+          gh auth setup-git
+          if [ "$CREATE" = true ]; then
+            git push origin "origin/main:refs/heads/$BASE"
+          fi
+          # Overwrites a branch left over from a run that failed before the pull request.
+          git push --force origin "HEAD:refs/heads/$SYNC"
+          gh pr create --base "$BASE" --head "$SYNC" \
+            --title "chore(example): update to skeleton $TAG" --body-file "$RUNNER_TEMP/body.md"

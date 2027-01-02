@@ -21,6 +21,12 @@ let
     env.EXTRA_ENV = "1";
     meta.description = "extra meta";
     passthru.extra = true;
+    frontendArgs = {
+      nativeBuildInputs = [ pkgs.jq ];
+      buildInputs = [ pkgs.zlib ];
+      preBuild = "echo frontend-pre-build";
+      env.FRONTEND_ENV = "1";
+    };
   };
 
   # Any derivation stands in for a toolchain; this only checks that it is used.
@@ -42,6 +48,14 @@ let
     npmDepsHash = app.npmDeps.outputHash;
     binaryName = "laravel-rust-skeleton";
     inherit (app) cargoArtifacts;
+  };
+
+  # Only its frontend source is looked at; the fixture has no Cargo.lock to build.
+  workspace = self.lib.buildLaravelRustApp pkgs {
+    pname = "build-args-workspace";
+    version = "0.1.0";
+    src = ./workspace;
+    npmDepsHash = lib.fakeHash;
   };
 
   # mkDerivation swaps packages for their dev output, so compare by name.
@@ -74,10 +88,35 @@ let
     "rustToolchain replaces cargo" = hasInput toolchain withToolchain.nativeBuildInputs;
     "rustToolchain replaces cargo in the dependency build" =
       hasInput toolchain withToolchain.cargoArtifacts.nativeBuildInputs;
+    "frontendArgs keep nodejs" = hasInput pkgs.nodejs app.frontend.nativeBuildInputs;
+    "frontendArgs keep the npm config hook" =
+      hasInput pkgs.npmHooks.npmConfigHook app.frontend.nativeBuildInputs;
+    "frontendArgs add the extra native input" = hasInput pkgs.jq app.frontend.nativeBuildInputs;
+    "frontendArgs add the extra input" = hasInput pkgs.zlib app.frontend.buildInputs;
+    "frontendArgs add the hook" = contains "frontend-pre-build" app.frontend.preBuild;
+    "frontendArgs add the variable" = app.frontend.FRONTEND_ENV or null == "1";
+    "frontendArgs keep npm run build" = contains "npm run build" app.frontend.buildPhase;
+    "frontendArgs do not change the npm dependencies" =
+      app.frontend.npmDeps.outputHash
+      == self.packages.${pkgs.stdenv.hostPlatform.system}.example.npmDeps.outputHash;
+    "frontendArgs do not reach the Rust build" = !(app ? FRONTEND_ENV || app ? frontendArgs);
+    "extra arguments do not reach the frontend" = !(app.frontend ? EXTRA_ENV);
     # A change to these must not rebuild the frontend.
     "the frontend source leaves out src/" = !builtins.pathExists "${app.frontend.src}/src";
     "the frontend source leaves out Cargo.lock" = !builtins.pathExists "${app.frontend.src}/Cargo.lock";
     "the frontend source keeps resources/" = builtins.pathExists "${app.frontend.src}/resources";
+    "the frontend source leaves out Rust code in crates/" =
+      !builtins.pathExists "${workspace.frontend.src}/crates/ui/src/lib.rs";
+    "the frontend source leaves out build.rs in crates/" =
+      !builtins.pathExists "${workspace.frontend.src}/crates/ui/build.rs";
+    "the frontend source leaves out Cargo.toml in crates/" =
+      !builtins.pathExists "${workspace.frontend.src}/crates/ui/Cargo.toml";
+    "the frontend source leaves out the workspace Cargo.toml" =
+      !builtins.pathExists "${workspace.frontend.src}/Cargo.toml";
+    "the frontend source keeps other files in crates/" =
+      builtins.pathExists "${workspace.frontend.src}/crates/ui/assets/logo.svg";
+    "the frontend source keeps package.json" =
+      builtins.pathExists "${workspace.frontend.src}/package.json";
   };
 
   failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) checks);

@@ -26,6 +26,11 @@
   # Source of the Vite build. Defaults to src without the paths the Vite build does
   # not read, so a change there does not rebuild the frontend.
   frontendSrc ? null,
+  # Arguments for the Vite build's stdenv.mkDerivation, e.g. build inputs, env or a
+  # preBuild that puts generated files in place. nativeBuildInputs and buildInputs
+  # are appended and env is merged; anything else, phases included, is passed on.
+  # src and npmDeps come from frontendSrc and npmDepsHash.
+  frontendArgs ? { },
   # Name of the binary, i.e. [package].name in Cargo.toml.
   binaryName ? pname,
   # Rust toolchain to build with instead of nixpkgs' rustc and cargo, e.g. from
@@ -51,6 +56,7 @@ let
     "src"
     "npmDepsHash"
     "frontendSrc"
+    "frontendArgs"
     "binaryName"
     "rustToolchain"
     "auditable"
@@ -63,22 +69,27 @@ let
     "cargoArtifacts"
   ];
 
-  # Paths of a Laravel Rust app that the Vite build does not read: Rust code, its
-  # build files and data, and the app's own flake. The skeleton's
+  # Top-level paths of a Laravel Rust app that the Vite build does not read: Rust
+  # code, its build files and data, and the app's own flake. The skeleton's
   # resources/css/app.css excludes src/ from Tailwind's class scan as well.
   notFrontend = [
     ".cargo"
-    "Cargo.lock"
-    "Cargo.toml"
-    "build.rs"
     "database"
     "flake.lock"
     "flake.nix"
+    "rust-toolchain"
+    "rust-toolchain.toml"
     "src"
     "storage"
     "target"
     "tests"
   ];
+
+  # Rust sources and manifests anywhere in the tree, such as the crates of a
+  # workspace under crates/, and build.rs and Cargo.toml at the top.
+  rustFiles = lib.fileset.fileFilter (
+    file: file.hasExt "rs" || file.name == "Cargo.toml" || file.name == "Cargo.lock"
+  );
 
   # Only sources that are already on disk can be filtered: a path, a lib.cleanSource
   # result or a flake such as `self`. Others are used as they are.
@@ -96,45 +107,58 @@ let
     if root == null then
       src
     else
+      let
+        all = if src ? _isLibCleanSourceWith then lib.fileset.fromSource src else root;
+        topLevel = map (path: lib.fileset.maybeMissing (root + "/${path}")) notFrontend;
+      in
       lib.fileset.toSource {
         inherit root;
-        fileset = lib.fileset.difference (
-          if src ? _isLibCleanSourceWith then lib.fileset.fromSource src else root
-        ) (lib.fileset.unions (map (path: lib.fileset.maybeMissing (root + "/${path}")) notFrontend));
+        fileset = lib.fileset.difference all (lib.fileset.unions ([ (rustFiles root) ] ++ topLevel));
       };
 
   frontendSource = if frontendSrc == null then defaultFrontendSrc else frontendSrc;
 
   # The Vite build in its own derivation, so changing only Rust code does not run it
   # again. Its output becomes public/build/ in the package.
-  frontend = stdenv.mkDerivation {
-    pname = "${pname}-frontend";
-    inherit version;
-    src = frontendSource;
+  frontend = stdenv.mkDerivation (
+    {
+      buildPhase = ''
+        runHook preBuild
+        npm run build
+        runHook postBuild
+      '';
 
-    npmDeps = fetchNpmDeps {
-      name = "${pname}-${version}-npm-deps";
+      installPhase = ''
+        runHook preInstall
+        cp -r public/build $out
+        runHook postInstall
+      '';
+    }
+    // removeAttrs frontendArgs [
+      "nativeBuildInputs"
+      "buildInputs"
+      "env"
+    ]
+    // {
+      pname = "${pname}-frontend";
+      inherit version;
       src = frontendSource;
-      hash = npmDepsHash;
-    };
 
-    nativeBuildInputs = [
-      nodejs
-      npmHooks.npmConfigHook
-    ];
+      npmDeps = fetchNpmDeps {
+        name = "${pname}-${version}-npm-deps";
+        src = frontendSource;
+        hash = npmDepsHash;
+      };
 
-    buildPhase = ''
-      runHook preBuild
-      npm run build
-      runHook postBuild
-    '';
-
-    installPhase = ''
-      runHook preInstall
-      cp -r public/build $out
-      runHook postInstall
-    '';
-  };
+      nativeBuildInputs = [
+        nodejs
+        npmHooks.npmConfigHook
+      ]
+      ++ frontendArgs.nativeBuildInputs or [ ];
+      buildInputs = frontendArgs.buildInputs or [ ];
+      env = frontendArgs.env or { };
+    }
+  );
 
   # Shared by the dependency build and the app build. They must agree on everything
   # that affects how dependencies compile, or cargo rebuilds them in the app build.
