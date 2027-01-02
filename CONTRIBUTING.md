@@ -22,6 +22,17 @@ It runs in CI on every pull request.
 `main` is protected: changes go through a pull request that is merged with
 rebase, and the `unstable` and `stable` CI jobs must pass.
 
+CI pushes everything it builds to the public Cachix cache `laravel-rust-nix`,
+including the results of the checks. A check whose inputs did not change is
+downloaded instead of run again, so a pull request that only touches the README
+runs no VM test. To run one again anyway, for example to rule out a flaky
+result, use `nix build --rebuild .#checks.x86_64-linux.vm-basic`. Locally, the
+cache is used only if you add it yourself:
+
+```sh
+cachix use laravel-rust-nix
+```
+
 ## Personal editor setup
 
 Editor extensions are personal and do not belong in this flake: its inputs end
