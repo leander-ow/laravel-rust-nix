@@ -1,10 +1,18 @@
 {
   description = "NixOS module and build function for Laravel Rust apps";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Pinned to a release; crane has no inputs of its own.
+    crane.url = "github:ipetkov/crane/v0.24.0";
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      crane,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -14,7 +22,7 @@
       treefmt = pkgs: pkgs.treefmt.withConfig ./treefmt.nix;
     in
     {
-      lib.buildLaravelRustApp = pkgs: pkgs.callPackage ./lib/build.nix { };
+      lib.buildLaravelRustApp = pkgs: pkgs.callPackage ./lib/build.nix { craneLib = crane.mkLib pkgs; };
 
       nixosModules.default = ./modules;
 
