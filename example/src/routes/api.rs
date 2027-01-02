@@ -19,7 +19,7 @@ pub fn routes(route: &mut Router) {
     // Queues a job that writes storage/app/markers/job; the NixOS VM test uses it.
     route.post("/markers/job", marker_jobs::store);
 
-    // Queues a job that runs for 45 s; the NixOS VM test deploys while it runs.
+    // Queues a job that runs for 5 s; the NixOS VM test deploys while it runs.
     route.post("/markers/slow-job", slow_marker_jobs::store);
 
     // Answers after 5 s; the NixOS VM test stops the web server while it runs.

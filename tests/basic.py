@@ -17,6 +17,14 @@ def main_pid(unit):
 def started_at(unit):
     return machine.succeed(f"systemctl show -P ExecMainStartTimestampMonotonic {unit}").strip()
 
+def stop_began(unit):
+    """When the unit last left the active state, in seconds since the epoch."""
+    return float(
+        machine.succeed(
+            f'date -d "$(systemctl show -P ActiveExitTimestamp --timestamp=us+utc {unit})" +%s.%N'
+        )
+    )
+
 def switch(generation):
     machine.succeed(f"{generation}/bin/switch-to-configuration test")
     wait_for_app("example", 8000, workers=2)
@@ -164,14 +172,22 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
     assert build() is None, "the first generation already runs the new version"
     assert not has_table("deploy_checks"), "the new migration ran before the deploy"
     machine.succeed(f"echo upload > {EXAMPLE_STORAGE}/app/upload.txt")
-    processes = [
-        "laravel-rust-example.service",
+    workers = [
         "laravel-rust-example-queue-1.service",
         "laravel-rust-example-queue-2.service",
+    ]
+    processes = [
+        "laravel-rust-example.service",
+        *workers,
         "laravel-rust-example-scheduler.service",
     ]
     before = {unit: main_pid(unit) for unit in processes}
-    # A worker that stops lets its running job finish, which here takes 45 s.
+    # Laravel wants the stop timeout above twice the longest job timeout (60 s by
+    # default). This checks the setting; the slow job below checks the behaviour.
+    for unit in workers:
+        timeout = machine.succeed(f"systemctl show -P TimeoutStopUSec {unit}").strip()
+        assert timeout == "2min 30s", f"{unit} has a stop timeout of {timeout}"
+    # A worker that stops lets its running job finish, which here takes 5 s.
     machine.succeed("curl -fsS -X POST http://localhost:8000/api/markers/slow-job")
     machine.wait_until_succeeds(
         f"test -f {EXAMPLE_STORAGE}/app/markers/slow-job-started", timeout=30
@@ -189,7 +205,11 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
     assert has_table("deploy_checks"), "the new migration did not run"
     for unit, pid in before.items():
         assert main_pid(unit) != pid, f"{unit} was not restarted"
-    machine.succeed(f"test -f {EXAMPLE_STORAGE}/app/markers/slow-job")
+    # The job must have finished after both workers began to stop. If it finished
+    # before, the deploy stopped an idle worker and proved nothing.
+    finished = float(machine.succeed(f"stat -c %.6Y {EXAMPLE_STORAGE}/app/markers/slow-job"))
+    stopped = max(stop_began(unit) for unit in workers)
+    assert finished > stopped, "the slow job finished before the workers stopped"
     second_after = main_pid("laravel-rust-second.service")
     assert second_after == second_before, "the other app was restarted"
     machine.succeed(f"grep -q upload {EXAMPLE_STORAGE}/app/upload.txt")

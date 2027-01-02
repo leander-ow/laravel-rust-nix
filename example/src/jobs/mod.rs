@@ -16,8 +16,8 @@ impl WriteMarker {
     }
 }
 
-/// Runs for longer than systemd's default stop timeout, so the VM test can check that a deploy
-/// lets running jobs finish. Writes `slow-job-started` first and `slow-job` when done.
+/// Runs while the VM test deploys, so it can check that a stopping worker lets running jobs
+/// finish. Writes `slow-job-started` first and `slow-job` when done.
 #[derive(Queueable)]
 pub struct WriteSlowMarker {
     pub seconds: u64,
