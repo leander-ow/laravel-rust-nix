@@ -15,7 +15,6 @@
   aws-lc,
   pkg-config,
   cargo-auditable,
-  symlinkJoin,
 }:
 
 {
@@ -174,19 +173,6 @@ let
     }
     // commonArgs
   );
-
-  # Headers and libraries in one directory, for AWS_LC_SYS_SYSTEM_DIR. Only kept for
-  # dev shells created from an older template, which still export it.
-  awsLcSystemDir =
-    lib.warn
-      "laravel-rust-nix: awsLcSystemDir is deprecated and will be removed; remove the AWS_LC_SYS_SYSTEM_DIR export from your dev shell, aws-lc-sys finds AWS-LC through pkg-config."
-      (symlinkJoin {
-        name = "aws-lc-joined";
-        paths = [
-          (lib.getDev aws-lc)
-          (lib.getLib aws-lc)
-        ];
-      });
 in
 crane.buildPackage (
   commonArgs
@@ -236,7 +222,7 @@ crane.buildPackage (
       '';
 
     passthru = {
-      inherit awsLcSystemDir frontend cargoArtifacts;
+      inherit frontend cargoArtifacts;
       inherit (frontend) npmDeps;
       craneLib = crane;
     }
