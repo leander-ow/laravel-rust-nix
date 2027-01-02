@@ -21,6 +21,12 @@ let
     env.EXTRA_ENV = "1";
     meta.description = "extra meta";
     passthru.extra = true;
+    frontendArgs = {
+      nativeBuildInputs = [ pkgs.jq ];
+      buildInputs = [ pkgs.zlib ];
+      preBuild = "echo frontend-pre-build";
+      env.FRONTEND_ENV = "1";
+    };
   };
 
   # Any derivation stands in for a toolchain; this only checks that it is used.
@@ -74,6 +80,19 @@ let
     "rustToolchain replaces cargo" = hasInput toolchain withToolchain.nativeBuildInputs;
     "rustToolchain replaces cargo in the dependency build" =
       hasInput toolchain withToolchain.cargoArtifacts.nativeBuildInputs;
+    "frontendArgs keep nodejs" = hasInput pkgs.nodejs app.frontend.nativeBuildInputs;
+    "frontendArgs keep the npm config hook" =
+      hasInput pkgs.npmHooks.npmConfigHook app.frontend.nativeBuildInputs;
+    "frontendArgs add the extra native input" = hasInput pkgs.jq app.frontend.nativeBuildInputs;
+    "frontendArgs add the extra input" = hasInput pkgs.zlib app.frontend.buildInputs;
+    "frontendArgs add the hook" = contains "frontend-pre-build" app.frontend.preBuild;
+    "frontendArgs add the variable" = app.frontend.FRONTEND_ENV or null == "1";
+    "frontendArgs keep npm run build" = contains "npm run build" app.frontend.buildPhase;
+    "frontendArgs do not change the npm dependencies" =
+      app.frontend.npmDeps.outputHash
+      == self.packages.${pkgs.stdenv.hostPlatform.system}.example.npmDeps.outputHash;
+    "frontendArgs do not reach the Rust build" = !(app ? FRONTEND_ENV || app ? frontendArgs);
+    "extra arguments do not reach the frontend" = !(app.frontend ? EXTRA_ENV);
     # A change to these must not rebuild the frontend.
     "the frontend source leaves out src/" = !builtins.pathExists "${app.frontend.src}/src";
     "the frontend source leaves out Cargo.lock" = !builtins.pathExists "${app.frontend.src}/Cargo.lock";

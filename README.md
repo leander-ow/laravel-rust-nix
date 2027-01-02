@@ -189,6 +189,7 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 | `src`           | App source with `Cargo.toml`, `Cargo.lock` and `package-lock.json`.             |
 | `npmDepsHash`   | Hash of the npm dependencies.                                                   |
 | `frontendSrc`   | Source of the Vite build; defaults to `src` without Rust code.                  |
+| `frontendArgs`  | Extra arguments for the Vite build, see [Frontend build](#frontend-build).      |
 | `binaryName`    | Name of the binary if it differs from `pname`.                                  |
 | `rustToolchain` | Toolchain to build with instead of nixpkgs' `rustc`, see below.                 |
 | `auditable`     | Embed the dependency tree in the binary with `cargo-auditable`; `true` default. |
@@ -241,8 +242,60 @@ compiling. Only the nixpkgs toolchain is tested. `passthru.craneLib` is crane
 with the chosen toolchain, for a dev shell with the same toolchain.
 
 The toolchain builds the Rust package only. The Vite build in
-`passthru.frontend` does not see it, so a crate that the frontend imports, such
-as one compiled to WebAssembly, cannot be built there yet.
+`passthru.frontend` does not see it; a crate the frontend imports is built in a
+derivation of its own, see below.
+
+### Frontend build
+
+`frontendArgs` go to the `stdenv.mkDerivation` of the Vite build, the same way
+other arguments go to the Rust build: `nativeBuildInputs` and `buildInputs` are
+appended, `env` is merged, and hooks such as `preBuild` and phases are passed
+on. `src` and `npmDeps` come from `frontendSrc` and `npmDepsHash`.
+
+```nix
+laravel-rust-nix.lib.buildLaravelRustApp pkgs {
+  # …
+  frontendArgs = {
+    env.VITE_SENTRY_RELEASE = "0.1.0";
+    preBuild = "npm run generate:icons";
+  };
+}
+```
+
+A crate that the frontend imports as WebAssembly builds in a derivation of its
+own, so the Vite build needs neither Rust sources nor vendored crates.
+`passthru.craneLib` has the app's toolchain; nixpkgs' `rustc` includes the
+`wasm32-unknown-unknown` target and links it with `lld`. A toolchain from
+rust-overlay needs that target added.
+
+```nix
+let
+  shop = laravel-rust-nix.lib.buildLaravelRustApp pkgs {
+    # …
+    frontendArgs.preBuild = ''
+      mkdir -p resources/js/wasm
+      cp ${calc}/lib/calc.wasm resources/js/wasm/
+    '';
+  };
+
+  # wasm/ is a crate with crate-type = ["cdylib"] and its own Cargo.lock.
+  calc = shop.craneLib.buildPackage {
+    src = shop.craneLib.cleanCargoSource ./wasm;
+    CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
+    nativeBuildInputs = [ pkgs.lld ];
+    doCheck = false;
+  };
+in
+shop
+```
+
+The frontend then imports it, for example with
+`import init from './wasm/calc.wasm?init';`. A crate that uses `wasm-bindgen`
+also runs `wasm-bindgen` on the output, with `wasm-bindgen-cli` in the version
+of its `Cargo.lock`. The default frontend source keeps `wasm/`
+([#33](https://github.com/leander-ow/laravel-rust-nix/issues/33)); pass a
+`frontendSrc` without it so a change to the crate builds the frontend only
+through `calc`.
 
 ## Not covered
 

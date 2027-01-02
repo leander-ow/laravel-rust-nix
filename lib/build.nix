@@ -26,6 +26,11 @@
   # Source of the Vite build. Defaults to src without the paths the Vite build does
   # not read, so a change there does not rebuild the frontend.
   frontendSrc ? null,
+  # Arguments for the Vite build's stdenv.mkDerivation, e.g. build inputs, env or a
+  # preBuild that puts generated files in place. nativeBuildInputs and buildInputs
+  # are appended and env is merged; anything else, phases included, is passed on.
+  # src and npmDeps come from frontendSrc and npmDepsHash.
+  frontendArgs ? { },
   # Name of the binary, i.e. [package].name in Cargo.toml.
   binaryName ? pname,
   # Rust toolchain to build with instead of nixpkgs' rustc and cargo, e.g. from
@@ -51,6 +56,7 @@ let
     "src"
     "npmDepsHash"
     "frontendSrc"
+    "frontendArgs"
     "binaryName"
     "rustToolchain"
     "auditable"
@@ -107,34 +113,45 @@ let
 
   # The Vite build in its own derivation, so changing only Rust code does not run it
   # again. Its output becomes public/build/ in the package.
-  frontend = stdenv.mkDerivation {
-    pname = "${pname}-frontend";
-    inherit version;
-    src = frontendSource;
+  frontend = stdenv.mkDerivation (
+    {
+      buildPhase = ''
+        runHook preBuild
+        npm run build
+        runHook postBuild
+      '';
 
-    npmDeps = fetchNpmDeps {
-      name = "${pname}-${version}-npm-deps";
+      installPhase = ''
+        runHook preInstall
+        cp -r public/build $out
+        runHook postInstall
+      '';
+    }
+    // removeAttrs frontendArgs [
+      "nativeBuildInputs"
+      "buildInputs"
+      "env"
+    ]
+    // {
+      pname = "${pname}-frontend";
+      inherit version;
       src = frontendSource;
-      hash = npmDepsHash;
-    };
 
-    nativeBuildInputs = [
-      nodejs
-      npmHooks.npmConfigHook
-    ];
+      npmDeps = fetchNpmDeps {
+        name = "${pname}-${version}-npm-deps";
+        src = frontendSource;
+        hash = npmDepsHash;
+      };
 
-    buildPhase = ''
-      runHook preBuild
-      npm run build
-      runHook postBuild
-    '';
-
-    installPhase = ''
-      runHook preInstall
-      cp -r public/build $out
-      runHook postInstall
-    '';
-  };
+      nativeBuildInputs = [
+        nodejs
+        npmHooks.npmConfigHook
+      ]
+      ++ frontendArgs.nativeBuildInputs or [ ];
+      buildInputs = frontendArgs.buildInputs or [ ];
+      env = frontendArgs.env or { };
+    }
+  );
 
   # Shared by the dependency build and the app build. They must agree on everything
   # that affects how dependencies compile, or cargo rebuilds them in the app build.
