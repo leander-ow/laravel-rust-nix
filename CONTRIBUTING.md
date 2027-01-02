@@ -19,8 +19,11 @@ It runs in CI on every pull request.
 
 ## Workflow
 
-`main` is protected: changes go through a pull request that is merged with
-rebase, and the `unstable` and `stable` CI jobs must pass.
+Changes for a release collect on `release/<version>`: pull requests go against
+that branch and are merged with rebase. When the release is ready, a pull request
+merges the release branch into `main` with a merge commit named after the
+version, and the version is tagged there. `main` is protected: changes reach it
+only through a pull request, and the `unstable` and `stable` CI jobs must pass.
 
 CI pushes everything it builds to the public Cachix cache `laravel-rust-nix`,
 including the results of the checks. A check whose inputs did not change is
@@ -31,6 +34,24 @@ cache is used only if you add it yourself:
 
 ```sh
 cachix use laravel-rust-nix
+```
+
+## The example app
+
+`example/` is the Laravel Rust skeleton with a few additions for the VM tests.
+When laravel/rust publishes a release, `.github/workflows/sync-skeleton.yml`
+opens a pull request against the open release branch that takes over every file
+still matching an earlier skeleton version; files changed here are listed in it
+for a manual merge. It updates `Cargo.lock` only as far as the new `Cargo.toml`
+requires.
+
+So the lock files only move with the skeleton. The daily
+`.github/workflows/upstream.yml` builds the latest skeleton with fresh
+dependencies, but runs no VM test. Before a release, update the example's crates
+in the dev shell and let the pull request run the VM tests with them:
+
+```sh
+cargo update --manifest-path example/Cargo.toml
 ```
 
 ## Personal editor setup
