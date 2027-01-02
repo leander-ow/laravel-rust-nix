@@ -68,15 +68,18 @@ jobs:
             echo "override=$rev" >> "$GITHUB_OUTPUT"
           fi
       # Saves the Nix store as one archive in the GitHub Actions cache. Only the
-      # example app survives garbage collection before saving (it has a GC root
-      # below); everything else comes from cache.nixos.org quickly.
+      # example app and its compiled Rust dependencies survive garbage collection
+      # before saving (they have GC roots below); everything else comes from
+      # cache.nixos.org quickly. The dependencies are about 320 MB, the app about
+      # 110 MB. The key covers this file, because its GC roots decide what the
+      # cache holds.
       # zizmor takes release/** pushes for publishing runs; this workflow publishes
       # nothing, it only builds and tests.
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # zizmor: ignore[cache-poisoning] v7.0.2
         with:
-          primary-key: example-${{ matrix.channel }}-${{ steps.nixpkgs.outputs.rev }}-${{ hashFiles('lib/**', 'example/**') }}
+          primary-key: example-${{ matrix.channel }}-${{ steps.nixpkgs.outputs.rev }}-${{ hashFiles('lib/**', 'example/**', '.github/workflows/flake-check.yml') }}
           restore-prefixes-first-match: example-${{ matrix.channel }}-
-          gc-max-store-size-linux: 512M
+          gc-max-store-size-linux: 768M
           purge: true
           purge-prefixes: example-${{ matrix.channel }}-
           purge-last-accessed: P3D
@@ -90,4 +93,7 @@ jobs:
             args=(--override-input nixpkgs "github:NixOS/nixpkgs/$OVERRIDE_REV" --no-write-lock-file)
           fi
           nix build --print-build-logs --out-link result-example ".#checks.x86_64-linux.example" "${args[@]}"
+          # Build-time only, so the example app does not keep them alive. Without them,
+          # a change to lib/ or example/ recompiles every dependency.
+          nix build --out-link result-deps ".#checks.x86_64-linux.example.cargoArtifacts" "${args[@]}"
           nix flake check --print-build-logs "${args[@]}"
