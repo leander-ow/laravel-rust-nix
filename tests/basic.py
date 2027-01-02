@@ -1,4 +1,5 @@
 import json
+import shlex
 
 def wait_for_app(app, port, workers=1):
     machine.wait_for_unit(f"laravel-rust-{app}-setup.service")
@@ -78,18 +79,29 @@ with subtest("scheduled tasks run every minute, even while one is still running"
         machine.wait_until_succeeds(f'[ "$(stat -c %Y {marker})" -gt {before} ]', timeout=70)
 
 with subtest("no secret from the environment files is in the Nix store"):
-    # Control: the same search finds a value that the unit files do contain.
-    assert machine.succeed(
-        "nix-store -qR /run/current-system | xargs grep -rlsF -- 'SERVER_PORT=8001' || true"
-    ), "the store search finds nothing at all"
+    secrets = {}
     for app in ["example", "second"]:
         for var in ["APP_KEY", "CANARY_SECRET"]:
             value = machine.succeed(f"sed -n 's/^{var}=//p' /run/secrets/{app}.env").strip()
             assert value, f"{var} missing in /run/secrets/{app}.env"
-            hits = machine.succeed(
-                f"nix-store -qR /run/current-system | xargs grep -rlsF -- '{value}' || true"
-            )
-            assert hits == "", f"{var} of {app} found in the store: {hits}"
+            secrets[value] = f"{var} of {app}"
+    # Control: a value that the unit files do contain, so a search that finds
+    # nothing at all fails. All values go through the store in one pass, which
+    # takes as long as searching for one.
+    control = "SERVER_PORT=8001"
+    needles = " ".join(shlex.quote(value) for value in [control, *secrets])
+    machine.succeed(f"printf '%s\\n' {needles} > /tmp/needles")
+    hits = machine.succeed(
+        "nix-store -qR /run/current-system | xargs grep -rosF -f /tmp/needles || true"
+    )
+    # grep -o prints path:match; store paths contain no colon.
+    found = {}
+    for line in hits.splitlines():
+        path, match = line.split(":", 1)
+        found.setdefault(match, set()).add(path)
+    assert control in found, "the store search finds nothing at all"
+    leaked = [f"{secrets[value]} in {sorted(found[value])}" for value in secrets if value in found]
+    assert not leaked, f"secrets found in the store: {leaked}"
 
 with subtest("two apps run side by side"):
     machine.succeed("curl -fsS -o /dev/null http://127.0.0.1:8001/up")
