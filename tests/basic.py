@@ -25,6 +25,16 @@ def switch(generation):
 def greeting():
     return json.loads(machine.succeed("curl -fsS http://localhost:8000/api/greeting"))["greeting"]
 
+def build():
+    return json.loads(machine.succeed("curl -fsS http://localhost:8000/api/version"))["build"]
+
+def has_table(table):
+    found = machine.succeed(
+        "runuser -u postgres -- psql -d laravel-example -tAc "
+        f"\"SELECT to_regclass('public.{table}') IS NOT NULL\""
+    ).strip()
+    return found == "t"
+
 def environ(pid):
     return machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/environ")
 
@@ -139,6 +149,8 @@ with subtest("stopping the web server lets a running request finish"):
     wait_for_app("example", 8000, workers=2)
 
 with subtest("deploying a new version keeps storage/ and restarts every process"):
+    assert build() is None, "the first generation already runs the new version"
+    assert not has_table("deploy_checks"), "the new migration ran before the deploy"
     machine.succeed(f"echo upload > {EXAMPLE_STORAGE}/app/upload.txt")
     processes = [
         "laravel-rust-example.service",
@@ -161,6 +173,8 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
     assert EXAMPLE_V2 in machine.succeed(f"readlink {EXAMPLE_DATA}/lang")
     setup_after = started_at("laravel-rust-example-setup.service")
     assert setup_after != setup_before, "migrations did not run again"
+    assert build() == "v2", "the web server still runs the old binary"
+    assert has_table("deploy_checks"), "the new migration did not run"
     for unit, pid in before.items():
         assert main_pid(unit) != pid, f"{unit} was not restarted"
     machine.succeed(f"test -f {EXAMPLE_STORAGE}/app/markers/slow-job")
@@ -174,6 +188,10 @@ with subtest("deploying a new version keeps storage/ and restarts every process"
 with subtest("rolling back to the previous generation works with no extra steps"):
     switch("/run/booted-system")
     assert EXAMPLE in machine.succeed(f"readlink {EXAMPLE_DATA}/public")
+    # The old binary does not know the new migration; its migrate must still
+    # succeed (switch waits for the setup unit) and leave the table alone.
+    assert build() is None, "the web server still runs the new binary"
+    assert has_table("deploy_checks"), "the rollback reverted a migration"
     machine.succeed(f"grep -q upload {EXAMPLE_STORAGE}/app/upload.txt")
 
 with subtest("a deploy without translations removes the lang/ link"):
