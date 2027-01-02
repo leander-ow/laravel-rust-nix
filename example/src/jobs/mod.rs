@@ -16,8 +16,8 @@ impl WriteMarker {
     }
 }
 
-/// Runs for longer than systemd's default stop timeout, so the VM test can check that a deploy
-/// lets running jobs finish. Writes `slow-job-started` first and `slow-job` when done.
+/// Runs while the VM test deploys, so it can check that a stopping worker lets running jobs
+/// finish. Writes `slow-job-started` first and `slow-job` when done.
 #[derive(Queueable)]
 pub struct WriteSlowMarker {
     pub seconds: u64,
@@ -34,13 +34,34 @@ impl WriteSlowMarker {
 
 /// Writes `storage/app/markers/<name>` with the current time.
 pub async fn write_marker(name: &str) -> laravel::Result<()> {
+    let (path, line) = marker(name).await?;
+    tokio::fs::write(path, line).await?;
+    tracing::info!(marker = name, "wrote marker");
+    Ok(())
+}
+
+/// Appends the current time to `storage/app/markers/<name>`, one line per call, so the VM test
+/// can read when each run happened.
+pub async fn append_marker(name: &str) -> laravel::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let (path, line) = marker(name).await?;
+    let mut file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .await?;
+    file.write_all(line.as_bytes()).await?;
+    tracing::info!(marker = name, "appended marker");
+    Ok(())
+}
+
+async fn marker(name: &str) -> laravel::Result<(std::path::PathBuf, String)> {
     let dir = laravel::config().app.storage_path("app/markers");
     tokio::fs::create_dir_all(&dir).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    tokio::fs::write(dir.join(name), format!("{now}\n")).await?;
-    tracing::info!(marker = name, "wrote marker");
-    Ok(())
+    Ok((dir.join(name), format!("{now}\n")))
 }

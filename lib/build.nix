@@ -8,13 +8,13 @@
 {
   lib,
   stdenv,
-  rustPlatform,
+  craneLib,
   nodejs,
   npmHooks,
   fetchNpmDeps,
   aws-lc,
   pkg-config,
-  symlinkJoin,
+  cargo-auditable,
 }:
 
 {
@@ -26,32 +26,41 @@
   # Source of the Vite build. Defaults to src without the paths the Vite build does
   # not read, so a change there does not rebuild the frontend.
   frontendSrc ? null,
-  # Cargo.lock is required; Laravel Rust skeletons do not ship one.
-  cargoLock ? {
-    lockFile = src + "/Cargo.lock";
-  },
   # Name of the binary, i.e. [package].name in Cargo.toml.
   binaryName ? pname,
-  # Any other argument of rustPlatform.buildRustPackage. These are combined with the
-  # built-in values: nativeBuildInputs and buildInputs are appended, postInstall runs
-  # after the built-in steps, meta and passthru are merged.
+  # Rust toolchain to build with instead of nixpkgs' rustc and cargo, e.g. from
+  # rust-overlay or fenix. Either a derivation or a function from pkgs to one, as
+  # craneLib.overrideToolchain takes it.
+  rustToolchain ? null,
+  # Embed the dependency tree in the binary with cargo-auditable, like nixpkgs does.
+  auditable ? !cargo-auditable.meta.broken,
+  # Any other argument of craneLib.buildPackage. These are combined with the built-in
+  # values: nativeBuildInputs and buildInputs are appended, env is merged, postInstall
+  # runs after the built-in steps, meta and passthru are merged. Arguments that
+  # affect how dependencies compile, such as cargoExtraArgs, apply to the dependency
+  # build as well.
   ...
 }@args:
 
 let
+  crane = if rustToolchain == null then craneLib else craneLib.overrideToolchain rustToolchain;
+
   extraArgs = removeAttrs args [
     "pname"
     "version"
     "src"
     "npmDepsHash"
     "frontendSrc"
-    "cargoLock"
     "binaryName"
+    "rustToolchain"
+    "auditable"
     "nativeBuildInputs"
     "buildInputs"
+    "env"
     "postInstall"
     "meta"
     "passthru"
+    "cargoArtifacts"
   ];
 
   # Paths of a Laravel Rust app that the Vite build does not read: Rust code, its
@@ -127,27 +136,11 @@ let
     '';
   };
 
-  # Headers and libraries in one directory, for AWS_LC_SYS_SYSTEM_DIR. Only kept for
-  # dev shells created from an older template, which still export it.
-  awsLcSystemDir =
-    lib.warn
-      "laravel-rust-nix: awsLcSystemDir is deprecated and will be removed; remove the AWS_LC_SYS_SYSTEM_DIR export from your dev shell, aws-lc-sys finds AWS-LC through pkg-config."
-      (symlinkJoin {
-        name = "aws-lc-joined";
-        paths = [
-          (lib.getDev aws-lc)
-          (lib.getLib aws-lc)
-        ];
-      });
-in
-rustPlatform.buildRustPackage (
-  {
-    inherit
-      pname
-      version
-      src
-      cargoLock
-      ;
+  # Shared by the dependency build and the app build. They must agree on everything
+  # that affects how dependencies compile, or cargo rebuilds them in the app build.
+  commonArgs = {
+    inherit pname version src;
+    strictDeps = true;
 
     # The build does not need Node.js, but dev shells that take their inputs from
     # this package (`inputsFrom`) get it from here.
@@ -157,12 +150,50 @@ rustPlatform.buildRustPackage (
     ]
     ++ args.nativeBuildInputs or [ ];
 
-    # laravel-rust pulls in aws-lc-sys (TLS). nixpkgs' cargo hook makes it link a
-    # system AWS-LC, which it finds through pkg-config.
+    # laravel-rust pulls in aws-lc-sys (TLS). It links the system AWS-LC, which it
+    # finds through pkg-config, instead of compiling its own copy.
     buildInputs = [ aws-lc ] ++ args.buildInputs or [ ];
+
+    env = {
+      AWS_LC_SYS_USE_SYSTEM = "1";
+    }
+    // args.env or { };
 
     # The app's tests need a running PostgreSQL database.
     doCheck = false;
+  }
+  // extraArgs;
+
+  # The compiled dependencies, reused as long as Cargo.toml and Cargo.lock do not
+  # change. crane runs `cargo check` before `cargo build` here, for derivations such
+  # as cargoClippy that reuse the artifacts. The app build only needs `cargo build`,
+  # so skip it unless the caller sets cargoCheckCommand. A caller can pass the
+  # cargoArtifacts of another build of the same Cargo.lock instead.
+  cargoArtifacts =
+    args.cargoArtifacts or (crane.buildDepsOnly (
+      {
+        cargoCheckCommand = "true";
+      }
+      // commonArgs
+    ));
+in
+crane.buildPackage (
+  commonArgs
+  // {
+    inherit cargoArtifacts;
+
+    # cargo-auditable only wraps the compilation of the app's own crates, so the
+    # dependencies from cargoArtifacts stay valid.
+    nativeBuildInputs = commonArgs.nativeBuildInputs ++ lib.optional auditable cargo-auditable;
+    env = commonArgs.env // lib.optionalAttrs auditable { CARGO_AUDITABLE_IGNORE_UNSUPPORTED = "1"; };
+    # Like crane's cargoWithProfile, which puts the profile after the first argument.
+    cargoBuildCommand =
+      args.cargoBuildCommand or (
+        if auditable then
+          "cargo auditable build \${CARGO_PROFILE:+--profile $CARGO_PROFILE}"
+        else
+          "cargoWithProfile build"
+      );
 
     postInstall = ''
       share=$out/share/${pname}
@@ -170,7 +201,8 @@ rustPlatform.buildRustPackage (
       cp -r public resources $share/
       # A Vite build checked in with the source is replaced by the one built here.
       rm -rf $share/public/build
-      cp -r ${frontend} $share/public/build
+      # Writable, because crane's fixup rewrites references to the toolchain in $out.
+      cp -r --no-preserve=mode ${frontend} $share/public/build
       # New apps have no lang/ until they add a language.
       if [ -d lang ]; then
         cp -r lang $share/
@@ -178,9 +210,24 @@ rustPlatform.buildRustPackage (
     ''
     + args.postInstall or "";
 
+    # aws-lc-sys falls back to compiling its own AWS-LC when it cannot use the
+    # system one. Fail instead of shipping a copy that nixpkgs does not update.
+    doInstallCheck = args.doInstallCheck or true;
+    installCheckPhase =
+      args.installCheckPhase or ''
+        runHook preInstallCheck
+        if ! $READELF -d $out/bin/${binaryName} | grep -q 'libcrypto-awslc'; then
+          echo "error: $out/bin/${binaryName} does not link the system AWS-LC (libcrypto-awslc)." >&2
+          echo "aws-lc-sys probably compiled its own copy; check AWS_LC_SYS_USE_SYSTEM." >&2
+          exit 1
+        fi
+        runHook postInstallCheck
+      '';
+
     passthru = {
-      inherit awsLcSystemDir frontend;
+      inherit frontend cargoArtifacts;
       inherit (frontend) npmDeps;
+      craneLib = crane;
     }
     // args.passthru or { };
 
@@ -189,5 +236,4 @@ rustPlatform.buildRustPackage (
     }
     // args.meta or { };
   }
-  // extraArgs
 )

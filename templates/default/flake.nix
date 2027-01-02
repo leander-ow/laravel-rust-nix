@@ -54,6 +54,9 @@
         {
           default = pkgs.mkShell {
             inputsFrom = [ app ];
+            # Like the package: aws-lc-sys links nixpkgs' AWS-LC instead of compiling
+            # its own copy. inputsFrom takes the package's inputs, not its env.
+            env.AWS_LC_SYS_USE_SYSTEM = "1";
             packages = [
               pkgs.rust-analyzer
               pkgs.clippy

@@ -115,6 +115,12 @@ Logs go to the journal: `journalctl -u laravel-rust-shop`.
 restarts the web server and the workers. Apps whose package did not change
 keep running.
 
+The scheduler restarts as well. It waits up to 30 seconds for running
+scheduled tasks, then systemd stops it and the tasks are cut off. As the
+[scheduling docs](https://laravel.com/rust/docs/scheduling) recommend, run
+longer work as a queued job: a stopping queue worker lets its jobs finish, for
+up to `queue.stopTimeout`.
+
 Rolling back to an older generation starts the old binary without extra
 steps. Migrations are not reverted: the old binary runs against the newer
 schema. Laravel Rust ignores migrations it does not know, so this works as
@@ -176,20 +182,33 @@ laravel-rust-nix.lib.buildLaravelRustApp pkgs {
 }
 ```
 
-| Argument      | Description                                                         |
-| ------------- | ------------------------------------------------------------------- |
-| `pname`       | Package name.                                                       |
-| `version`     | Package version.                                                    |
-| `src`         | App source with `Cargo.toml`, `Cargo.lock` and `package-lock.json`. |
-| `npmDepsHash` | Hash of the npm dependencies.                                       |
-| `frontendSrc` | Source of the Vite build; defaults to `src` without Rust code.      |
-| `cargoLock`   | Defaults to `{ lockFile = src + "/Cargo.lock"; }`.                  |
-| `binaryName`  | Name of the binary if it differs from `pname`.                      |
+| Argument        | Description                                                                     |
+| --------------- | ------------------------------------------------------------------------------- |
+| `pname`         | Package name.                                                                   |
+| `version`       | Package version.                                                                |
+| `src`           | App source with `Cargo.toml`, `Cargo.lock` and `package-lock.json`.             |
+| `npmDepsHash`   | Hash of the npm dependencies.                                                   |
+| `frontendSrc`   | Source of the Vite build; defaults to `src` without Rust code.                  |
+| `binaryName`    | Name of the binary if it differs from `pname`.                                  |
+| `rustToolchain` | Toolchain to build with instead of nixpkgs' `rustc`, see below.                 |
+| `auditable`     | Embed the dependency tree in the binary with `cargo-auditable`; `true` default. |
 
-Other arguments are passed on to `rustPlatform.buildRustPackage`. They add to
-the built-in values instead of replacing them: `nativeBuildInputs` and
-`buildInputs` are appended, `postInstall` runs after the built-in steps, and
+The Rust build uses [crane](https://crane.dev): the dependencies compile in a
+derivation of their own, `passthru.cargoArtifacts`, which is reused as long as
+`Cargo.toml` and `Cargo.lock` stay the same. Unlike crane's default, it runs
+only `cargo build`, not `cargo check`. To reuse it for `craneLib.cargoClippy`
+without checking the dependencies again, pass
+`cargoCheckCommand = "cargoWithProfile check";`. A variant of the same app,
+with the same `Cargo.lock`, can pass `cargoArtifacts` from another build to
+compile only its own code. Other arguments are passed on to
+`craneLib.buildPackage`, and those that affect how dependencies compile, such
+as `cargoExtraArgs`, to the dependency build as well. They add to the built-in
+values instead of replacing them: `nativeBuildInputs` and `buildInputs` are
+appended, `env` is merged, `postInstall` runs after the built-in steps, and
 `meta` and `passthru` are merged.
+
+The build links the AWS-LC library from nixpkgs and fails if `aws-lc-sys`
+compiles its own copy instead.
 
 The build needs no network or database access. The app's tests are not run,
 because they need a database. `npm run build` runs in a derivation of its own,
@@ -201,6 +220,29 @@ source leaves out paths Vite does not read, such as `src/`, `database/`,
 
 The package contains the binary in `bin/` and `public/`, `resources/` and, if
 the app has translations, `lang/` in `share/<pname>/`.
+
+### Rust toolchain
+
+By default, the app builds with the `rustc` and `cargo` nixpkgs ships. An app
+that pins its toolchain in `rust-toolchain.toml`, for example because it needs a
+newer `rust-version` than nixpkgs has, passes its own, for example from
+[rust-overlay](https://github.com/oxalica/rust-overlay):
+
+```nix
+laravel-rust-nix.lib.buildLaravelRustApp pkgs {
+  # …
+  rustToolchain = p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+}
+```
+
+`pkgs` needs the overlay applied. `rustToolchain` takes a derivation or, as
+here, a function from `pkgs` to one; the function form also works when cross
+compiling. Only the nixpkgs toolchain is tested. `passthru.craneLib` is crane
+with the chosen toolchain, for a dev shell with the same toolchain.
+
+The toolchain builds the Rust package only. The Vite build in
+`passthru.frontend` does not see it, so a crate that the frontend imports, such
+as one compiled to WebAssembly, cannot be built there yet.
 
 ## Not covered
 

@@ -6,14 +6,22 @@ let
 
   example = self.packages.${pkgs.stdenv.hostPlatform.system}.example;
 
-  # A "new version" for the deploy test: the same app under a new store path.
-  # That is what makes NixOS restart the units; the test checks the restart
-  # behaviour, not that the new code differs. Building a second binary would
-  # double the build time for no extra coverage.
-  exampleV2 = pkgs.runCommand "${example.pname}-0.1.1" {
-    inherit (example) pname meta;
-    version = "0.1.1";
-  } "cp -r ${example} $out";
+  # A new version for the deploy test, built from changed code: /api/version
+  # answers with another `build`, and a new migration creates deploy_checks. It
+  # reuses the example's compiled dependencies and frontend, so only the app
+  # crate compiles again.
+  exampleV2 = self.lib.buildLaravelRustApp pkgs {
+    inherit (example) pname version;
+    src = pkgs.runCommand "${example.pname}-v2-source" { } ''
+      cp -r ${../example} $out
+      chmod -R u+w $out
+      cp ${./deploy-v2/database/migrations}/* $out/database/migrations/
+    '';
+    npmDepsHash = example.npmDeps.outputHash;
+    frontendSrc = example.frontend.src;
+    inherit (example) cargoArtifacts;
+    env.EXAMPLE_BUILD = "v2";
+  };
 
   # The same app without translations, like a release that drops lang/.
   exampleNoLang =
@@ -40,6 +48,9 @@ pkgs.testers.runNixOSTest {
       imports = [ self.nixosModules.default ];
 
       virtualisation.memorySize = 2048;
+      # Two apps, PostgreSQL and nginx share the VM; a second core makes boot and
+      # deploys faster.
+      virtualisation.cores = 2;
 
       # Stands in for a secret manager such as agenix or sops-nix: creates the
       # environment files at boot, outside the Nix store.
