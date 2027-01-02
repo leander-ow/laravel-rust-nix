@@ -53,6 +53,9 @@
           default = pkgs.mkShell {
             # cargo, rustc, nodejs, pkg-config and aws-lc from the build
             inputsFrom = [ example ];
+            # Like the package: aws-lc-sys links nixpkgs' AWS-LC instead of compiling
+            # its own copy. inputsFrom takes the package's inputs, not its env.
+            env.AWS_LC_SYS_USE_SYSTEM = "1";
             packages = [
               pkgs.nixd
               pkgs.nixfmt

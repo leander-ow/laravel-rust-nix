@@ -57,4 +57,7 @@ in
 assert lib.assertMsg (
   !builtins.pathExists "${frontendSrc}/src" && builtins.pathExists "${frontendSrc}/resources"
 ) "template: the frontend source must leave out src/ and keep resources/";
+assert lib.assertMsg (
+  app.devShells.${system}.default.AWS_LC_SYS_USE_SYSTEM or null == "1"
+) "template: the dev shell must set AWS_LC_SYS_USE_SYSTEM like the package";
 pkgs.writeText "check-template" (builtins.concatStringsSep "\n" evaluated)
