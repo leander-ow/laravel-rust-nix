@@ -8,14 +8,15 @@ def wait_for_app(app, port, workers=1):
         machine.wait_for_unit(f"laravel-rust-{app}-queue-{n}.service")
     machine.wait_for_open_port(port)
 
-def mtime(path):
-    return int(machine.succeed(f"stat -c %Y {path}"))
-
 def main_pid(unit):
     return machine.succeed(f"systemctl show -P MainPID {unit}").strip()
 
 def started_at(unit):
     return machine.succeed(f"systemctl show -P ExecMainStartTimestampMonotonic {unit}").strip()
+
+def marker_times(path):
+    """The times, in seconds since the epoch, that a marker file recorded; [] if missing."""
+    return [int(line) for line in machine.succeed(f"cat {path} 2>/dev/null || true").split()]
 
 def stop_began(unit):
     """When the unit last left the active state, in seconds since the epoch."""
@@ -77,19 +78,6 @@ with subtest("migrations ran and the tables exist"):
 with subtest("a job dispatched over HTTP is processed by the queue worker"):
     machine.succeed("curl -fsS -X POST http://localhost:8000/api/markers/job")
     machine.wait_until_succeeds(f"test -f {EXAMPLE_STORAGE}/app/markers/job", timeout=30)
-
-with subtest("scheduled tasks run every minute, even while one is still running"):
-    marker = f"{EXAMPLE_STORAGE}/app/markers/schedule"
-    machine.wait_until_succeeds(f"test -f {marker}", timeout=120)
-    # The slow task runs for 90 s, so one of these minutes starts while it still runs.
-    for _ in range(2):
-        before = mtime(marker)
-        machine.wait_until_succeeds(f'[ "$(stat -c %Y {marker})" -gt {before} ]', timeout=70)
-    # Stops the slow task within a second. Otherwise one is always running, and
-    # every later deploy waits 30 s until systemd kills the scheduler.
-    machine.succeed(
-        f"runuser -u laravel-example -- touch {EXAMPLE_STORAGE}/app/markers/stop-slow"
-    )
 
 with subtest("no secret from the environment files is in the Nix store"):
     secrets = {}
@@ -172,6 +160,23 @@ with subtest("stopping the web server lets a running request finish"):
     assert status == "200", f"the request was cut off: {status}"
     assert json.loads(machine.succeed("cat /tmp/slow-request.json"))["finished"]
     wait_for_app("example", 8000, workers=2)
+
+# Runs late, so the minutes it waits for pass during the subtests above: the
+# scheduler has been running since boot, and the markers record every run.
+with subtest("scheduled tasks run every minute, even while one is still running"):
+    schedule = f"{EXAMPLE_STORAGE}/app/markers/schedule"
+    machine.wait_until_succeeds(f'[ "$(wc -l < {schedule})" -ge 2 ]', timeout=150)
+    first, second = marker_times(schedule)[:2]
+    assert 50 <= second - first <= 70, f"the runs are {second - first} s apart"
+    # The slow task started with the first run and finishes 90 s later. A
+    # scheduler that waited for it would start the second run only after that.
+    slow = marker_times(f"{EXAMPLE_STORAGE}/app/markers/slow")
+    assert not slow or slow[0] > second, "the second run waited for the slow task"
+    # Stops the slow task within a second. Otherwise one is always running, and
+    # every later deploy waits 30 s until systemd kills the scheduler.
+    machine.succeed(
+        f"runuser -u laravel-example -- touch {EXAMPLE_STORAGE}/app/markers/stop-slow"
+    )
 
 with subtest("deploying a new version keeps storage/ and restarts every process"):
     assert build() is None, "the first generation already runs the new version"

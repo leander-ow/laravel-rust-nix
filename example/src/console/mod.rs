@@ -6,10 +6,11 @@ use laravel::schedule::{self, Schedule};
 fn schedule(schedule: &mut Schedule) {
     schedule.command("inspire").hourly();
 
-    // Writes storage/app/markers/schedule; the NixOS VM test checks for it.
+    // Appends to storage/app/markers/schedule on every run; the NixOS VM test reads the times.
     schedule.call(write_schedule_marker).every_minute();
 
-    // Runs past the minute boundary; the VM test checks that the other tasks still run every minute.
+    // Runs for 90 s, past the next minute, and appends to storage/app/markers/slow when done. The
+    // VM test checks that the next run of the task above does not wait for it.
     schedule.call(write_slow_marker).every_minute();
 }
 
@@ -18,7 +19,7 @@ fn schedule(schedule: &mut Schedule) {
 const STOP_SLOW_MARKER: &str = "app/markers/stop-slow";
 
 async fn write_schedule_marker() -> laravel::Result<()> {
-    crate::jobs::write_marker("schedule").await
+    crate::jobs::append_marker("schedule").await
 }
 
 async fn write_slow_marker() -> laravel::Result<()> {
@@ -29,5 +30,5 @@ async fn write_slow_marker() -> laravel::Result<()> {
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
-    crate::jobs::write_marker("slow").await
+    crate::jobs::append_marker("slow").await
 }
